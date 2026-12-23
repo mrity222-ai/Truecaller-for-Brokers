@@ -47,6 +47,13 @@ public class InventoryUnit {
     @Column(columnDefinition = "TEXT")
     private String customSpecsJson; // Dynamic specs: Facing, Floor, Key Location, etc.
 
+    @Column(columnDefinition = "TEXT")
+    private String imageUrlsJson;
+
+    @Column(nullable = false)
+    @Builder.Default
+    private boolean priceLocked = false;
+
     @Column(nullable = false)
     private LocalDateTime createdAt;
 }

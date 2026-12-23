@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/models/lead_entity.dart';
-import '../../../core/database/models/sales_stage_entity.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../call_manager/views/post_call_review_dialog.dart';
 import 'add_edit_lead_dialog.dart';
 
@@ -20,9 +20,16 @@ class _LeadsPipelineScreenState extends State<LeadsPipelineScreen> {
   @override
   void initState() {
     super.initState();
-    AppDatabase.instance.init().then((_) {
+    AppDatabase.instance.init().then((_) async {
+      if (mounted) setState(() {});
+      await AppDatabase.instance.syncLeadsFromServer();
       if (mounted) setState(() {});
     });
+  }
+
+  Future<void> _refreshLeads() async {
+    await AppDatabase.instance.syncLeadsFromServer();
+    if (mounted) setState(() {});
   }
 
   @override
@@ -35,287 +42,315 @@ class _LeadsPipelineScreenState extends State<LeadsPipelineScreen> {
     var leads = AppDatabase.instance.getLeadsByStage(_selectedStageId);
     if (_searchQuery.trim().isNotEmpty) {
       final q = _searchQuery.toLowerCase();
-      leads = leads.where((l) =>
-        l.name.toLowerCase().contains(q) ||
-        l.phoneNumber.contains(q) ||
-        l.preferredLocation.toLowerCase().contains(q)
-      ).toList();
+      leads = leads
+          .where((l) =>
+              l.name.toLowerCase().contains(q) ||
+              l.phoneNumber.contains(q) ||
+              l.preferredLocation.toLowerCase().contains(q))
+          .toList();
     }
     return leads;
   }
 
   String _formatBudget(double budget) {
+    if (budget <= 0) return 'Budget TBD';
     if (budget >= 10000000) {
       return '₹${(budget / 10000000).toStringAsFixed(2)} Cr';
-    } else {
-      return '₹${(budget / 100000).toStringAsFixed(0)} Lakh';
+    }
+    return '₹${(budget / 100000).toStringAsFixed(0)} L';
+  }
+
+  String _shortStageLabel(String stageId, String fullName) {
+    switch (stageId) {
+      case 'new_lead':
+        return 'New';
+      case 'site_visit_scheduled':
+        return 'Visit';
+      case 'token_biana_pending':
+        return 'Token';
+      case 'deal_closed':
+        return 'Closed';
+      default:
+        return fullName.split(' ').first;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final stages = AppDatabase.instance.getAllStages();
-    final leads = _getFilteredLeads();
 
-    return Scaffold(
-      body: Column(
-        children: [
-          // Search & Filter Header
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: TextField(
-              controller: _searchController,
-              decoration: InputDecoration(
-                hintText: 'Search by client name, phone or location...',
-                prefixIcon: const Icon(Icons.search, size: 20),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear, size: 18),
-                        onPressed: () => setState(() {
-                          _searchController.clear();
-                          _searchQuery = '';
-                        }),
-                      )
-                    : null,
-                filled: true,
-                fillColor: Colors.grey.shade100,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
+    return ValueListenableBuilder<int>(
+      valueListenable: AppDatabase.instance.dataVersionNotifier,
+      builder: (context, _, __) {
+        final leads = _getFilteredLeads();
+        return Scaffold(
+          backgroundColor: AppTheme.background,
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Search',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _searchController,
+                      decoration: AppTheme.inputDecoration(hintText: 'Name, phone or location').copyWith(
+                        suffixIcon: _searchQuery.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear, size: 18, color: AppTheme.textSecondary),
+                                onPressed: () => setState(() {
+                                  _searchController.clear();
+                                  _searchQuery = '';
+                                }),
+                              )
+                            : null,
+                      ),
+                      onChanged: (val) => setState(() => _searchQuery = val),
+                    ),
+                  ],
                 ),
               ),
-              onChanged: (val) => setState(() => _searchQuery = val),
-            ),
+              SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  children: [
+                    _buildStagePill('all', 'All', AppDatabase.instance.getAllLeads().length),
+                    ...stages.map(
+                      (s) => _buildStagePill(
+                        s.id,
+                        _shortStageLabel(s.id, s.stageName),
+                        AppDatabase.instance.getLeadsByStage(s.id).length,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: _refreshLeads,
+                  child: leads.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(20, 40, 20, 80),
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(24),
+                              decoration: AppTheme.cardDecoration(),
+                              child: Column(
+                                children: [
+                                  const Text(
+                                    'No clients yet',
+                                    style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppTheme.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'Add your first client or receive a call to auto-log.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  AppTheme.primaryButton(
+                                    label: 'Add client',
+                                    onPressed: () => AddEditLeadDialog.show(context, onSaved: () => setState(() {})),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(20, 4, 20, 90),
+                          itemCount: leads.length,
+                          itemBuilder: (ctx, index) => _buildLeadCard(leads[index]),
+                        ),
+                ),
+              ),
+            ],
           ),
-
-          // Stage Chips
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: Row(
-              children: [
-                _buildStageFilterChip('all', 'All Clients', AppDatabase.instance.getAllLeads().length, Colors.blueGrey),
-                ...stages.map((stage) {
-                  final count = AppDatabase.instance.getLeadsByStage(stage.id).length;
-                  return _buildStageFilterChip(stage.id, stage.stageName, count, Color(stage.colorHex));
-                }),
+          floatingActionButton: Container(
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [AppTheme.indigoTop, AppTheme.indigoBottom],
+              ),
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: [
+                BoxShadow(
+                  color: AppTheme.indigoBottom.withValues(alpha: 0.32),
+                  blurRadius: 14,
+                  offset: const Offset(0, 6),
+                ),
               ],
             ),
-          ),
-          const SizedBox(height: 6),
-
-          // Leads List
-          Expanded(
-            child: leads.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.person_search_outlined, size: 56, color: Colors.grey.shade400),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'No clients found in this stage',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.grey),
-                        ),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    itemCount: leads.length,
-                    itemBuilder: (ctx, index) {
-                      final lead = leads[index];
-                      return _buildLeadCard(lead);
-                    },
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => AddEditLeadDialog.show(context, onSaved: () => setState(() {})),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.person_add_alt_1_rounded, color: Colors.white, size: 18),
+                      SizedBox(width: 8),
+                      Text(
+                        'Add client',
+                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5),
+                      ),
+                    ],
                   ),
+                ),
+              ),
+            ),
           ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          AddEditLeadDialog.show(context, onSaved: () {
-            setState(() {});
-          });
-        },
-        backgroundColor: const Color(0xFF0F4C81),
-        icon: const Icon(Icons.person_add, color: Colors.white),
-        label: const Text('Add Client', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-      ),
+        );
+      },
     );
   }
 
-  Widget _buildStageFilterChip(String stageId, String label, int count, Color color) {
+  Widget _buildStagePill(String stageId, String label, int count) {
     final isSelected = _selectedStageId == stageId;
     return Padding(
       padding: const EdgeInsets.only(right: 8),
-      child: FilterChip(
-        selected: isSelected,
-        showCheckmark: false,
-        label: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(label),
-            const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: isSelected ? Colors.white : color.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(10),
+      child: GestureDetector(
+        onTap: () => setState(() => _selectedStageId = stageId),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            gradient: isSelected
+                ? const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [AppTheme.indigoTop, AppTheme.indigoBottom],
+                  )
+                : null,
+            color: isSelected ? null : AppTheme.surface,
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: [
+              BoxShadow(
+                color: (isSelected ? AppTheme.indigoBottom : AppTheme.textPrimary).withValues(alpha: isSelected ? 0.24 : 0.05),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
               ),
-              child: Text(
-                count.toString(),
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: isSelected ? color : color.withOpacity(0.9),
-                ),
-              ),
+            ],
+          ),
+          child: Text(
+            '$label $count',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: isSelected ? Colors.white : AppTheme.textPrimary,
             ),
-          ],
+          ),
         ),
-        selectedColor: color,
-        labelStyle: TextStyle(
-          color: isSelected ? Colors.white : Colors.black87,
-          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-          fontSize: 13,
-        ),
-        onSelected: (_) => setState(() => _selectedStageId = stageId),
       ),
     );
   }
 
   Widget _buildLeadCard(LeadEntity lead) {
     final stage = AppDatabase.instance.getStageById(lead.currentStageId);
-    final stageColor = Color(stage?.colorHex ?? 0xFF1E88E5);
+    final shortStage = _shortStageLabel(lead.currentStageId, stage?.stageName ?? 'Lead');
+    final isClosed = lead.currentStageId == 'deal_closed';
+    final statusColor = isClosed ? AppTheme.successGreen : AppTheme.indigoBottom;
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: lead.isCold ? BorderSide(color: Colors.red.shade300, width: 1.5) : BorderSide.none,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Top Row: Name + Stage Pill
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    lead.name,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+    final subtitleLine = lead.daysSinceContact == 0
+        ? 'Updated today'
+        : 'No contact for ${lead.daysSinceContact} days';
+
+    final locText = lead.preferredLocation.trim().isNotEmpty && lead.preferredLocation != 'Not Specified'
+        ? ', ${lead.preferredLocation}'
+        : '';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(18),
+      decoration: AppTheme.cardDecoration(radius: 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  lead.name,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary,
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: stageColor.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: stageColor.withOpacity(0.5)),
-                  ),
-                  child: Text(
-                    stage?.stageName ?? 'Lead',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: stageColor),
-                  ),
+              ),
+              Text(
+                shortStage,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: statusColor,
                 ),
-              ],
-            ),
-            const SizedBox(height: 6),
-
-            // Requirements & Budget
-            Row(
-              children: [
-                Text(
-                  _formatBudget(lead.budgetInr),
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF0F4C81)),
-                ),
-                const SizedBox(width: 8),
-                Text('•', style: TextStyle(color: Colors.grey.shade400)),
-                const SizedBox(width: 8),
-                Text(
-                  '${lead.inventoryType} in ${lead.preferredLocation}',
-                  style: const TextStyle(fontSize: 13, color: Colors.black87),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-
-            // Deal Health & Inactivity Alert
-            Row(
-              children: [
-                Icon(
-                  lead.isCold ? Icons.warning_amber_rounded : Icons.access_time,
-                  size: 14,
-                  color: lead.isCold ? Colors.red.shade700 : Colors.grey.shade600,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  lead.isCold
-                      ? 'Cold Warning: No contact in ${lead.daysSinceContact} days'
-                      : 'Last contact: ${lead.daysSinceContact == 0 ? "Today" : "${lead.daysSinceContact}d ago"}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: lead.isCold ? FontWeight.bold : FontWeight.normal,
-                    color: lead.isCold ? Colors.red.shade700 : Colors.grey.shade600,
-                  ),
-                ),
-              ],
-            ),
-
-            // Custom Dynamic Fields Preview
-            if (lead.customFieldsData.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: lead.customFieldsData.entries.map((e) {
-                  return Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.grey.shade100,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: Colors.grey.shade300),
-                    ),
-                    child: Text(
-                      '${e.key}: ${e.value}',
-                      style: const TextStyle(fontSize: 11, color: Colors.black87),
-                    ),
-                  );
-                }).toList(),
               ),
             ],
-
-            const SizedBox(height: 10),
-            const Divider(height: 1),
-            const SizedBox(height: 8),
-
-            // Action Buttons
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                OutlinedButton.icon(
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${_formatBudget(lead.budgetInr)} · ${lead.inventoryType}$locText',
+            style: const TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            subtitleLine,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: lead.isCold ? FontWeight.w600 : FontWeight.w400,
+              color: lead.isCold ? AppTheme.dangerRed : AppTheme.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: AppTheme.secondaryButton(
+                  label: 'Add note',
                   onPressed: () {
                     PostCallReviewDialog.show(
                       context,
                       phoneNumber: lead.phoneNumber,
                       initialName: lead.name,
-                      suggestedSummary: 'Follow-up regarding ${lead.inventoryType} requirements.',
-                      suggestedActionable: 'Call to confirm next appointment.',
+                      suggestedSummary: '',
+                      suggestedActionable: '',
                       onSaved: () => setState(() {}),
                     );
                   },
-                  icon: const Icon(Icons.note_alt_outlined, size: 16),
-                  label: const Text('Add Note', style: TextStyle(fontSize: 12)),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
                 ),
-                const SizedBox(width: 8),
-                FilledButton.icon(
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: AppTheme.primaryButton(
+                  label: 'Edit',
                   onPressed: () {
                     AddEditLeadDialog.show(
                       context,
@@ -323,17 +358,11 @@ class _LeadsPipelineScreenState extends State<LeadsPipelineScreen> {
                       onSaved: () => setState(() {}),
                     );
                   },
-                  icon: const Icon(Icons.edit, size: 16),
-                  label: const Text('Edit', style: TextStyle(fontSize: 12)),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF0F4C81),
-                    visualDensity: VisualDensity.compact,
-                  ),
                 ),
-              ],
-            ),
-          ],
-        ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

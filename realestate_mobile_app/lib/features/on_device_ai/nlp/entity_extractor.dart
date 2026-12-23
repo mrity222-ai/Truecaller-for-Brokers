@@ -101,17 +101,37 @@ class EntityExtractor {
       }
     }
 
-    return 7500000; // Default 75 Lakhs if not specified
+    return 0; // No budget mentioned
   }
 
   static String _extractUnitType(String textLower) {
-    if (textLower.contains('4bhk') || textLower.contains('फोर बीएचके')) return '4BHK';
-    if (textLower.contains('3bhk') || textLower.contains('थ्री बीएचके')) return '3BHK';
-    if (textLower.contains('2bhk') || textLower.contains('टू बीएचके')) return '2BHK';
-    if (textLower.contains('1bhk') || textLower.contains('वन बीएचके')) return '1BHK';
+    final bhkMatch = RegExp(r'(\d+)\s*(?:bhk|बीएचके)', caseSensitive: false).firstMatch(textLower);
+    if (bhkMatch != null) {
+      return '${bhkMatch.group(1)}BHK';
+    }
+    if (textLower.contains('फोर बीएचके')) return '4BHK';
+    if (textLower.contains('थ्री बीएचके')) return '3BHK';
+    if (textLower.contains('टू बीएचके')) return '2BHK';
+    if (textLower.contains('वन बीएचके')) return '1BHK';
+    if (textLower.contains('पेंटहाउस') || textLower.contains('penthouse') || textLower.contains('pent house')) {
+      return 'Penthouse';
+    }
+    if (textLower.contains('डुप्लेक्स') || textLower.contains('duplex')) return 'Duplex';
+    if (textLower.contains('फार्महाउस') || textLower.contains('farmhouse') || textLower.contains('farm house')) {
+      return 'Farmhouse';
+    }
+    if (textLower.contains('स्टूडियो') || textLower.contains('studio')) return 'Studio';
+    if (textLower.contains('बिल्डर फ्लोर') || textLower.contains('builder floor')) return 'Builder Floor';
+    if (textLower.contains('शोरूम') || textLower.contains('showroom')) return 'Showroom';
+    if (textLower.contains('गोदाम') || textLower.contains('warehouse') || textLower.contains('godown')) {
+      return 'Warehouse';
+    }
+    if (textLower.contains('ऑफिस') || textLower.contains('office')) return 'Office';
+    if (textLower.contains('कोठी') || textLower.contains('kothi')) return 'Kothi';
     if (textLower.contains('विला') || textLower.contains('villa')) return 'Villa';
     if (textLower.contains('प्लॉट') || textLower.contains('plot') || textLower.contains('गज')) return 'Plot';
-    if (textLower.contains('दुकान') || textLower.contains('shop') || textLower.contains('कमर्शियल')) return 'Commercial';
+    if (textLower.contains('दुकान') || textLower.contains('shop')) return 'Shop';
+    if (textLower.contains('कमर्शियल') || textLower.contains('commercial')) return 'Commercial';
     return '2BHK';
   }
 

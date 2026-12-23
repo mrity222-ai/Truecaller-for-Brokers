@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:permission_handler/permission_handler.dart';
+import '../../../core/native_bridge/call_overlay_bridge.dart';
 
 enum RecognitionStatus {
   idle,
@@ -32,29 +34,86 @@ class SpeechRecognitionService {
   final StreamController<String> _textStreamController = StreamController<String>.broadcast();
   Stream<String> get textStream => _textStreamController.stream;
 
-  static const List<SpeechPreset> sampleRealEstateCalls = [
-    SpeechPreset(
-      title: '3BHK Site Visit Inquiry (Noida Sec 137)',
-      callerName: 'Sunil Aggarwal',
-      simulatedPhoneNumber: '+91 98991 23456',
-      transcript: 'नमस्ते भैया, मुझे नोएडा सेक्टर 137 में रेडी टू मूव 3BHK फ्लैट देखना है। हमारा बजट 85 लाख तक का है। वाइफ को पार्क फेसिंग चाहिए। शनिवार 4 बजे साइट विजिट करा सकते हैं क्या?',
-    ),
-    SpeechPreset(
-      title: 'Luxury Villa with Token (Greater Noida)',
-      callerName: 'Anil Mehra',
-      simulatedPhoneNumber: '+91 98100 44556',
-      transcript: 'ग्रेटर नोएडा वेस्ट में विला के लिए कॉल किया था। 1.5 करोड़ तक का बजट है। बैंक लोन अप्रूव हो गया है। अगर पेपर्स सही हैं तो 2 लाख टोकन अमाउंट देकर डील पक्की कर सकते हैं।',
-    ),
-    SpeechPreset(
-      title: 'Commercial Shop / Plot (Yamuna Expressway)',
-      callerName: 'Mahesh Sharma',
-      simulatedPhoneNumber: '+91 97112 33445',
-      transcript: 'यमुना एक्सप्रेसवे पर 150 गज का रेजिडेंशियल प्लॉट या मेन रोड पर दुकान चाहिए। 55 लाख तक कैश बजट है। दाखिल खारिज और रजिस्ट्री तुरंत होनी चाहिए। कल डिटेल्स भेजिएगा।',
-    ),
-  ];
+  final StreamController<String> _errorStreamController = StreamController<String>.broadcast();
+  Stream<String> get errorStream => _errorStreamController.stream;
+
+  final StreamController<RecognitionStatus> _statusStreamController = StreamController<RecognitionStatus>.broadcast();
+  Stream<RecognitionStatus> get statusStream => _statusStreamController.stream;
+
+  StreamSubscription<SpeechResultEvent>? _resultSub;
+  StreamSubscription<String>? _errorSub;
+  String _committedTranscript = '';
+  String _currentPartial = '';
+
+  static const List<SpeechPreset> sampleRealEstateCalls = [];
+
+  void _setStatus(RecognitionStatus next) {
+    _status = next;
+    _statusStreamController.add(next);
+  }
+
+  Future<bool> startListening({String locale = 'hi-IN'}) async {
+    final micStatus = await Permission.microphone.request();
+    if (!micStatus.isGranted) {
+      _setStatus(RecognitionStatus.error);
+      _errorStreamController.add('Microphone permission is required for Voice-to-Text.');
+      return false;
+    }
+
+    CallOverlayBridge.ensureInitialized();
+    await _resultSub?.cancel();
+    await _errorSub?.cancel();
+    _committedTranscript = '';
+    _currentPartial = '';
+
+    _resultSub = CallOverlayBridge.onSpeechResultStream.listen((event) {
+      final chunk = event.text.trim();
+      if (event.isPhraseEnd) {
+        if (chunk.isNotEmpty) {
+          _committedTranscript = _committedTranscript.isEmpty ? chunk : '$_committedTranscript $chunk';
+        }
+        _currentPartial = '';
+      } else if (chunk.isNotEmpty) {
+        _currentPartial = chunk;
+      }
+
+      final combined = _currentPartial.isEmpty
+          ? _committedTranscript
+          : (_committedTranscript.isEmpty ? _currentPartial : '$_committedTranscript $_currentPartial');
+      if (combined.isNotEmpty) {
+        _textStreamController.add(combined);
+      }
+      if (event.isFinal) {
+        _setStatus(RecognitionStatus.completed);
+      }
+    });
+
+    _errorSub = CallOverlayBridge.onSpeechErrorStream.listen((err) {
+      _setStatus(RecognitionStatus.error);
+      _errorStreamController.add(err);
+    });
+
+    _setStatus(RecognitionStatus.listening);
+    final started = await CallOverlayBridge.startSpeechRecognition(locale: locale);
+    if (!started) {
+      _setStatus(RecognitionStatus.error);
+    }
+    return started;
+  }
+
+  Future<void> stopListening() async {
+    if (_currentPartial.isNotEmpty) {
+      _committedTranscript =
+          _committedTranscript.isEmpty ? _currentPartial : '$_committedTranscript $_currentPartial';
+      _currentPartial = '';
+      _textStreamController.add(_committedTranscript);
+    }
+    await CallOverlayBridge.stopSpeechRecognition();
+    _setStatus(RecognitionStatus.completed);
+  }
 
   Future<void> simulateSpeechRecognition(String fullText) async {
-    _status = RecognitionStatus.listening;
+    _setStatus(RecognitionStatus.listening);
     final words = fullText.split(' ');
     String accumulated = '';
 
@@ -64,10 +123,11 @@ class SpeechRecognitionService {
       _textStreamController.add(accumulated);
     }
 
-    _status = RecognitionStatus.completed;
+    _setStatus(RecognitionStatus.completed);
   }
 
   void stop() {
-    _status = RecognitionStatus.idle;
+    CallOverlayBridge.stopSpeechRecognition();
+    _setStatus(RecognitionStatus.idle);
   }
 }

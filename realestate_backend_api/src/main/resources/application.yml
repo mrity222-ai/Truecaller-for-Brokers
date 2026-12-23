@@ -8,7 +8,7 @@ spring:
     active: dev
 
   datasource:
-    url: jdbc:h2:mem:realestatedb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    url: jdbc:h2:file:./data/realestatedb;AUTO_SERVER=TRUE
     driverClassName: org.h2.Driver
     username: sa
     password: 
@@ -32,3 +32,11 @@ app:
     base-url: "https://prop.io/s/"
   sync:
     max-batch-size: 100
+  security:
+    jwt-secret: ${APP_JWT_SECRET:RealEstateProDevSecretKeyChangeInProduction2026!}
+    jwt-expiration-ms: ${APP_JWT_EXPIRATION_MS:86400000}
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:8080,http://192.168.31.54:8080}
+  ai:
+    gemini-api-key: ${GEMINI_API_KEY:}
+    gemini-model: ${GEMINI_MODEL:gemini-3.5-flash-lite}

@@ -1,5 +1,7 @@
 package com.realestate.backend.modules.client_leads;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +15,7 @@ import java.util.UUID;
 @Repository
 public interface LeadRepository extends JpaRepository<LeadEntity, UUID> {
     List<LeadEntity> findByCompanyId(UUID companyId);
+    Page<LeadEntity> findByCompanyId(UUID companyId, Pageable pageable);
     List<LeadEntity> findByBrokerId(UUID brokerId);
     Optional<LeadEntity> findByClientPhoneAndCompanyId(String clientPhone, UUID companyId);
 

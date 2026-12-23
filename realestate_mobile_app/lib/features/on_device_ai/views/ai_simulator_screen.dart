@@ -15,18 +15,19 @@ class _AISimulatorScreenState extends State<AISimulatorScreen> {
   final TextEditingController _transcriptController = TextEditingController();
   ExtractedLeadPayload? _extractedPayload;
   bool _isProcessing = false;
-  String _selectedCallerName = 'Sunil Aggarwal';
-  String _selectedPhone = '+91 98991 23456';
+  String _selectedCallerName = '';
+  String _selectedPhone = '';
 
   @override
   void initState() {
     super.initState();
     KeywordSpotterService.instance.init();
-    // Pre-fill with Preset 1
-    final preset = SpeechRecognitionService.sampleRealEstateCalls.first;
-    _transcriptController.text = preset.transcript;
-    _selectedCallerName = preset.callerName;
-    _selectedPhone = preset.simulatedPhoneNumber;
+    if (SpeechRecognitionService.sampleRealEstateCalls.isNotEmpty) {
+      final preset = SpeechRecognitionService.sampleRealEstateCalls.first;
+      _transcriptController.text = preset.transcript;
+      _selectedCallerName = preset.callerName;
+      _selectedPhone = preset.simulatedPhoneNumber;
+    }
   }
 
   @override
@@ -71,34 +72,31 @@ class _AISimulatorScreenState extends State<AISimulatorScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Presets Dropdown
-            const Text(
-              'Select Sample Real Estate Call Preset:',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.grey),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: SpeechRecognitionService.sampleRealEstateCalls.map((preset) {
-                final isSelected = _selectedPhone == preset.simulatedPhoneNumber;
-                return ChoiceChip(
-                  label: Text(preset.title, style: const TextStyle(fontSize: 12)),
-                  selected: isSelected,
-                  selectedColor: const Color(0xFF0F4C81).withOpacity(0.15),
-                  onSelected: (val) {
-                    if (val) {
-                      setState(() {
-                        _transcriptController.text = preset.transcript;
-                        _selectedCallerName = preset.callerName;
-                        _selectedPhone = preset.simulatedPhoneNumber;
-                        _extractedPayload = null;
-                      });
-                    }
-                  },
-                );
-              }).toList(),
-            ),
+            if (SpeechRecognitionService.sampleRealEstateCalls.isNotEmpty) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: SpeechRecognitionService.sampleRealEstateCalls.map((preset) {
+                  final isSelected = _selectedPhone == preset.simulatedPhoneNumber;
+                  return ChoiceChip(
+                    label: Text(preset.title, style: const TextStyle(fontSize: 12)),
+                    selected: isSelected,
+                    selectedColor: const Color(0xFF0F4C81).withOpacity(0.15),
+                    onSelected: (val) {
+                      if (val) {
+                        setState(() {
+                          _transcriptController.text = preset.transcript;
+                          _selectedCallerName = preset.callerName;
+                          _selectedPhone = preset.simulatedPhoneNumber;
+                          _extractedPayload = null;
+                        });
+                      }
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+            ],
             const SizedBox(height: 14),
 
             // Transcript Input

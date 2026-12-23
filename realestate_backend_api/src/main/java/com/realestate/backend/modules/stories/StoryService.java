@@ -1,5 +1,7 @@
 package com.realestate.backend.modules.stories;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.realestate.backend.modules.auth_tenant.BrokerUser;
 import com.realestate.backend.modules.auth_tenant.BrokerUserRepository;
 import com.realestate.backend.modules.inventory.InventoryRepository;
@@ -9,6 +11,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -19,6 +23,7 @@ public class StoryService {
     private final StoryRepository storyRepository;
     private final InventoryRepository inventoryRepository;
     private final BrokerUserRepository brokerRepository;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Transactional
     public String generateStoryLink(UUID unitId, UUID brokerId) {
@@ -71,6 +76,23 @@ public class StoryService {
                 ? String.format("₹%.2f Cr", price / 10000000)
                 : String.format("₹%.0f Lakh", price / 100000);
 
+        List<String> imageUrls = Collections.emptyList();
+        if (unit != null && unit.getImageUrlsJson() != null && !unit.getImageUrlsJson().isBlank()) {
+            try {
+                imageUrls = objectMapper.readValue(unit.getImageUrlsJson(), new TypeReference<List<String>>() {});
+            } catch (Exception ignored) {
+                imageUrls = Collections.emptyList();
+            }
+        }
+        StringBuilder galleryHtml = new StringBuilder();
+        if (!imageUrls.isEmpty()) {
+            galleryHtml.append("<div class=\"gallery\">");
+            for (String imgUrl : imageUrls) {
+                galleryHtml.append("<img src=\"").append(imgUrl).append("\" alt=\"Property\" />");
+            }
+            galleryHtml.append("</div>");
+        }
+
         return """
         <!DOCTYPE html>
         <html lang="en">
@@ -80,15 +102,17 @@ public class StoryService {
             <title>%s - %s</title>
             <style>
                 * { box-sizing: border-box; margin: 0; padding: 0; }
-                body { background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; height: 100vh; overflow: hidden; }
-                .story-container { max-width: 480px; height: 100vh; margin: 0 auto; position: relative; background: linear-gradient(180deg, rgba(15,76,129,0.9) 0%%, rgba(10,25,47,0.95) 100%%); display: flex; flex-direction: column; justify-content: space-between; padding: 24px 20px; }
+                body { background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; min-height: 100vh; }
+                .story-container { max-width: 480px; min-height: 100vh; margin: 0 auto; position: relative; background: linear-gradient(180deg, rgba(15,76,129,0.9) 0%%, rgba(10,25,47,0.95) 100%%); display: flex; flex-direction: column; justify-content: space-between; padding: 24px 20px; gap: 16px; }
                 .story-bar { display: flex; gap: 4px; margin-bottom: 16px; }
                 .story-progress { height: 3px; flex: 1; background: rgba(255,255,255,0.3); border-radius: 2px; }
                 .story-progress.active { background: #fff; }
                 .badge { display: inline-block; background: #E5A93C; color: #000; padding: 4px 10px; border-radius: 20px; font-weight: bold; font-size: 12px; margin-bottom: 8px; }
                 .title { font-size: 26px; font-weight: 800; line-height: 1.2; margin-bottom: 4px; }
-                .subtitle { color: #ccc; font-size: 14px; margin-bottom: 24px; }
-                .specs-card { background: rgba(255,255,255,0.08); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.15); border-radius: 16px; padding: 18px; margin-bottom: 24px; }
+                .subtitle { color: #ccc; font-size: 14px; margin-bottom: 12px; }
+                .gallery { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; }
+                .gallery img { width: 85%%; height: 210px; object-fit: cover; border-radius: 14px; flex-shrink: 0; scroll-snap-align: start; border: 1px solid rgba(255,255,255,0.2); }
+                .specs-card { background: rgba(255,255,255,0.08); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.15); border-radius: 16px; padding: 18px; margin-bottom: 12px; }
                 .spec-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 14px; }
                 .spec-row:last-child { border-bottom: none; }
                 .spec-label { color: #aaa; }
@@ -110,6 +134,8 @@ public class StoryService {
                     <h1 class="title">%s</h1>
                     <p class="subtitle">%s • %s</p>
                 </div>
+
+                %s
 
                 <div class="specs-card">
                     <div class="price-tag">%s</div>
@@ -143,6 +169,7 @@ public class StoryService {
         """.formatted(
             projectName, unitNumber,
             projectName, unitNumber, location,
+            galleryHtml.toString(),
             priceStr, unitType, area,
             cleanPhone, brokerName, projectName, unitNumber, priceStr,
             brokerName

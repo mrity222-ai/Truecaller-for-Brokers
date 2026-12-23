@@ -1,8 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
+import '../network/api_client.dart';
+import '../native_bridge/call_overlay_bridge.dart';
+import '../services/auth_service.dart';
+import 'package:intl/intl.dart';
 import 'models/lead_entity.dart';
 import 'models/sales_stage_entity.dart';
 import 'models/interaction_log_entity.dart';
@@ -12,11 +17,28 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._internal();
   AppDatabase._internal();
 
+  static const List<String> defaultPropertyTypes = [
+    '1BHK',
+    '2BHK',
+    '3BHK',
+    '4BHK',
+    'Villa',
+    'Plot',
+    'Shop',
+    'Commercial',
+  ];
+
   bool _isInitialized = false;
   final Map<String, LeadEntity> _leadsMap = {};
   final Map<String, SalesStageEntity> _stagesMap = {};
   final List<InteractionLogEntity> _logsList = [];
   final List<InventoryEntity> _inventoryList = [];
+  final List<String> _propertyTypes = List<String>.from(defaultPropertyTypes);
+  final ValueNotifier<int> dataVersionNotifier = ValueNotifier<int>(0);
+
+  void _notifyDataChanged() {
+    dataVersionNotifier.value = dataVersionNotifier.value + 1;
+  }
 
   Future<void> init() async {
     if (_isInitialized) return;
@@ -27,181 +49,9 @@ class AppDatabase {
     }
 
     await _loadFromLocalStorage();
-
-    // If database is empty, seed with realistic real estate leads & inventories
-    if (_leadsMap.isEmpty) {
-      _seedInitialData();
-    }
-    if (_inventoryList.isEmpty) {
-      _seedInitialInventory();
-    }
     await _saveToLocalStorage();
 
     _isInitialized = true;
-  }
-
-  void _seedInitialData() {
-    final now = DateTime.now();
-
-    final lead1 = LeadEntity(
-      id: const Uuid().v4(),
-      name: 'Rahul Verma',
-      phoneNumber: '+91 98765 43210',
-      currentStageId: 'site_visit_scheduled',
-      budgetInr: 8500000, // 85 Lakh
-      preferredLocation: 'Noida Sector 137',
-      inventoryType: '3BHK',
-      customFieldsData: {
-        'Facing': 'Park Facing',
-        'Decision Maker': 'Wife & Self',
-        'Bank Loan': 'Pre-approved SBI',
-      },
-      lastContactedAt: now.subtract(const Duration(days: 1)),
-      createdAt: now.subtract(const Duration(days: 4)),
-      updatedAt: now.subtract(const Duration(days: 1)),
-    );
-
-    final lead2 = LeadEntity(
-      id: const Uuid().v4(),
-      name: 'Priya Sharma',
-      phoneNumber: '+91 98111 22334',
-      currentStageId: 'token_biana_pending',
-      budgetInr: 14500000, // 1.45 Cr
-      preferredLocation: 'Greater Noida West',
-      inventoryType: 'Villa',
-      customFieldsData: {
-        'Facing': 'North-East',
-        'Token Amount Paid': '₹2,00,000',
-        'Registry Target': 'Next Month',
-      },
-      lastContactedAt: now.subtract(const Duration(days: 2)),
-      createdAt: now.subtract(const Duration(days: 10)),
-      updatedAt: now.subtract(const Duration(days: 2)),
-    );
-
-    final lead3 = LeadEntity(
-      id: const Uuid().v4(),
-      name: 'Amit Patel',
-      phoneNumber: '+91 99000 55443',
-      currentStageId: 'new_lead',
-      budgetInr: 5500000, // 55 Lakh
-      preferredLocation: 'Yamuna Expressway',
-      inventoryType: 'Plot',
-      customFieldsData: {
-        'Plot Size': '150 sqyd',
-        'Payment Mode': 'Self Finance',
-      },
-      lastContactedAt: now.subtract(const Duration(days: 6)), // COLD LEAD
-      createdAt: now.subtract(const Duration(days: 6)),
-      updatedAt: now.subtract(const Duration(days: 6)),
-    );
-
-    final lead4 = LeadEntity(
-      id: const Uuid().v4(),
-      name: 'Vikram Singh',
-      phoneNumber: '+91 97777 88990',
-      currentStageId: 'deal_closed',
-      budgetInr: 21000000, // 2.1 Cr
-      preferredLocation: 'Noida Expressway',
-      inventoryType: '4BHK Penthouse',
-      customFieldsData: {
-        'Commission Agreed': '1%',
-        'Registry Date': 'Completed',
-      },
-      lastContactedAt: now.subtract(const Duration(days: 15)),
-      createdAt: now.subtract(const Duration(days: 30)),
-      updatedAt: now.subtract(const Duration(days: 15)),
-    );
-
-    _leadsMap[lead1.id] = lead1;
-    _leadsMap[lead2.id] = lead2;
-    _leadsMap[lead3.id] = lead3;
-    _leadsMap[lead4.id] = lead4;
-
-    _logsList.add(InteractionLogEntity(
-      id: const Uuid().v4(),
-      leadId: lead1.id,
-      phoneNumber: lead1.phoneNumber,
-      durationSeconds: 142,
-      hindiSummary: 'क्लाइंट को 85 लाख तक में सेक्टर 137 में 3BHK रेडी टू मूव चाहिए। शनिवार 4 बजे साइट विजिट तय हुई है।',
-      actionItem: 'शनिवार 4 बजे पारस टिएरा 3BHK फ्लैट विजिट कराना है।',
-      followUpDate: now.add(const Duration(days: 2)),
-      createdAt: now.subtract(const Duration(days: 1)),
-    ));
-  }
-
-  void _seedInitialInventory() {
-    final now = DateTime.now();
-
-    _inventoryList.addAll([
-      InventoryEntity(
-        id: const Uuid().v4(),
-        projectName: 'Paras Tierea',
-        unitNumber: 'Tower 4 - Flat 402',
-        unitType: '3BHK',
-        superAreaSqft: 1420,
-        askingPriceInr: 8500000,
-        status: 'AVAILABLE',
-        location: 'Noida Sector 137',
-        customSpecs: {
-          'Facing': 'Park Facing',
-          'Floor': '4th of 18',
-          'Furnishing': 'Semi-Furnished',
-          'Key Location': 'Guard Room (Key #14)',
-          'Owner Expected Token': '₹2,00,000',
-        },
-        createdAt: now.subtract(const Duration(days: 20)),
-      ),
-      InventoryEntity(
-        id: const Uuid().v4(),
-        projectName: 'ATS Pristine',
-        unitNumber: 'Tower 2 - Flat 1201',
-        unitType: '4BHK',
-        superAreaSqft: 2400,
-        askingPriceInr: 21000000,
-        status: 'AVAILABLE',
-        location: 'Noida Sector 150',
-        customSpecs: {
-          'Facing': 'North-East',
-          'Balconies': '4 Large',
-          'Parking': '2 Covered Slots',
-          'Lock-in Period': 'Immediate',
-        },
-        createdAt: now.subtract(const Duration(days: 15)),
-      ),
-      InventoryEntity(
-        id: const Uuid().v4(),
-        projectName: 'Gaur City 2',
-        unitNumber: '11th Avenue - 604',
-        unitType: '2BHK',
-        superAreaSqft: 980,
-        askingPriceInr: 5200000,
-        status: 'BLOCKED',
-        location: 'Greater Noida West',
-        customSpecs: {
-          'Facing': 'Road Facing',
-          'Token Status': 'Token Received ₹50,000',
-          'Possession': 'Ready to Move',
-        },
-        createdAt: now.subtract(const Duration(days: 10)),
-      ),
-      InventoryEntity(
-        id: const Uuid().v4(),
-        projectName: 'Yamuna Green Authority Plots',
-        unitNumber: 'Plot #B-142',
-        unitType: 'Plot',
-        superAreaSqft: 1350, // 150 sqyd
-        askingPriceInr: 5800000,
-        status: 'AVAILABLE',
-        location: 'Yamuna Expressway Sector 18',
-        customSpecs: {
-          'Dimensions': '30x45 ft',
-          'Road Width': '45 Meter Wide',
-          'Registry Status': 'Freehold Cleared',
-        },
-        createdAt: now.subtract(const Duration(days: 5)),
-      ),
-    ]);
   }
 
   // File persistence helpers
@@ -223,6 +73,7 @@ class AppDatabase {
         'leads': _leadsMap.values.map((l) => l.toJson()).toList(),
         'logs': _logsList.map((l) => l.toJson()).toList(),
         'inventories': _inventoryList.map((i) => i.toJson()).toList(),
+        'propertyTypes': _propertyTypes,
       };
       await file.writeAsString(jsonEncode(data));
     } catch (e) {
@@ -260,12 +111,46 @@ class AppDatabase {
           _inventoryList.add(InventoryEntity.fromJson(item as Map<String, dynamic>));
         }
       }
+
+      if (data.containsKey('propertyTypes')) {
+        final list = data['propertyTypes'] as List;
+        for (var raw in list) {
+          final val = raw.toString().trim();
+          if (val.isNotEmpty && !_propertyTypes.any((t) => t.toLowerCase() == val.toLowerCase())) {
+            _propertyTypes.add(val);
+          }
+        }
+      }
     } catch (e) {
       debugPrint('Error loading from local storage: $e');
     }
   }
 
   // --- CRUD API ---
+
+  List<String> getPropertyTypes() {
+    final result = List<String>.from(_propertyTypes);
+    for (final lead in _leadsMap.values) {
+      final t = lead.inventoryType.trim();
+      if (t.isNotEmpty && !result.any((x) => x.toLowerCase() == t.toLowerCase())) {
+        result.add(t);
+      }
+    }
+    return result;
+  }
+
+  Future<String> addPropertyType(String rawType) async {
+    final clean = rawType.trim();
+    if (clean.isEmpty) return '2BHK';
+    final existingIdx = _propertyTypes.indexWhere((t) => t.toLowerCase() == clean.toLowerCase());
+    if (existingIdx >= 0) {
+      return _propertyTypes[existingIdx];
+    }
+    _propertyTypes.add(clean);
+    await _saveToLocalStorage();
+    _notifyDataChanged();
+    return clean;
+  }
 
   List<LeadEntity> getAllLeads() {
     final list = _leadsMap.values.toList();
@@ -280,25 +165,198 @@ class AppDatabase {
     return list;
   }
 
+  String _tail10(String phone) {
+    final digits = phone.replaceAll(RegExp(r'\D'), '');
+    if (digits.length > 10) return digits.substring(digits.length - 10);
+    return digits;
+  }
+
   LeadEntity? getLeadByPhone(String phone) {
-    final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
+    final target = _tail10(phone);
+    if (target.isEmpty) return null;
     for (var lead in _leadsMap.values) {
-      final cleanLeadPhone = lead.phoneNumber.replaceAll(RegExp(r'\D'), '');
-      if (cleanLeadPhone.isNotEmpty && cleanLeadPhone.contains(cleanPhone)) {
+      final leadTail = _tail10(lead.phoneNumber);
+      if (leadTail.isNotEmpty && leadTail == target) {
         return lead;
       }
     }
     return null;
   }
 
+  Future<void> _syncNativeCallerCache() async {
+    try {
+      final Map<String, Map<String, String>> cache = {};
+      for (final lead in _leadsMap.values) {
+        final key = _tail10(lead.phoneNumber);
+        if (key.isEmpty) continue;
+        final stageName = _stagesMap[lead.currentStageId]?.stageName ?? lead.currentStageId;
+        final logs = getLogsForLead(lead.id);
+        final lastLog = logs.isNotEmpty ? logs.first : null;
+        final budgetLakhs = (lead.budgetInr / 100000).toStringAsFixed(0);
+        final summary = (lastLog != null && lastLog.hindiSummary.trim().isNotEmpty)
+            ? lastLog.hindiSummary.trim()
+            : 'Budget ${budgetLakhs}L • ${lead.inventoryType} in ${lead.preferredLocation}';
+        final icebreaker = (lastLog != null && lastLog.actionItem.trim().isNotEmpty)
+            ? lastLog.actionItem.trim()
+            : 'Follow up on ${lead.inventoryType} requirement';
+        cache[key] = {
+          'name': lead.name,
+          'stage': stageName,
+          'lastSummary': summary,
+          'icebreaker': icebreaker,
+        };
+      }
+      await CallOverlayBridge.syncCallerCache(jsonEncode(cache));
+    } catch (_) {
+      // ignore cache sync errors in background
+    }
+  }
+
+  Future<bool> syncLeadsFromServer() async {
+    if (!AuthService.instance.isLoggedIn) return false;
+    try {
+      final res = await ApiClient.instance.get('/api/v1/broker/leads');
+      if (res.data is! List) return false;
+
+      final List<dynamic> list = res.data as List<dynamic>;
+      final Map<String, LeadEntity> nextLeads = {};
+      final List<InteractionLogEntity> nextLogs = [];
+
+      for (final raw in list) {
+        if (raw is! Map) continue;
+        final map = Map<String, dynamic>.from(raw);
+        final id = map['id']?.toString() ?? const Uuid().v4();
+
+        Map<String, dynamic> customData = {};
+        final customRaw = map['customStageDataJson']?.toString();
+        if (customRaw != null && customRaw.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(customRaw);
+            if (decoded is Map<String, dynamic>) customData = decoded;
+          } catch (_) {}
+        }
+
+        final createdAt = DateTime.tryParse(map['createdAt']?.toString() ?? '') ?? DateTime.now();
+        final updatedAt = DateTime.tryParse(map['updatedAt']?.toString() ?? '') ?? createdAt;
+        final lastContacted = DateTime.tryParse(map['lastContactedAt']?.toString() ?? '') ?? updatedAt;
+
+        nextLeads[id] = LeadEntity(
+          id: id,
+          name: map['clientName']?.toString() ?? 'Client',
+          phoneNumber: map['clientPhone']?.toString() ?? '',
+          currentStageId: map['currentStageId']?.toString() ?? 'new_lead',
+          budgetInr: (map['budgetInr'] as num?)?.toDouble() ?? 0.0,
+          preferredLocation: map['preferredLocation']?.toString() ?? '',
+          inventoryType: map['inventoryType']?.toString() ?? '3BHK',
+          customFieldsData: customData,
+          isSynced: true,
+          lastContactedAt: lastContacted,
+          createdAt: createdAt,
+          updatedAt: updatedAt,
+        );
+
+        final rawInteractions = map['interactions'];
+        if (rawInteractions is List) {
+          for (final rawInt in rawInteractions) {
+            if (rawInt is! Map) continue;
+            final iMap = Map<String, dynamic>.from(rawInt);
+            nextLogs.add(InteractionLogEntity(
+              id: iMap['id']?.toString() ?? const Uuid().v4(),
+              leadId: id,
+              phoneNumber: iMap['clientPhone']?.toString() ?? (map['clientPhone']?.toString() ?? ''),
+              durationSeconds: (iMap['durationSeconds'] as num?)?.toInt() ?? 0,
+              hindiSummary: iMap['hindiSummary']?.toString() ?? '',
+              actionItem: iMap['actionItem']?.toString() ?? '',
+              followUpDate: DateTime.tryParse(iMap['followUpDate']?.toString() ?? ''),
+              createdAt: DateTime.tryParse(iMap['createdAt']?.toString() ?? '') ?? DateTime.now(),
+            ));
+          }
+        }
+      }
+
+      _leadsMap
+        ..clear()
+        ..addAll(nextLeads);
+      _logsList
+        ..clear()
+        ..addAll(nextLogs);
+      await _saveToLocalStorage();
+      await _syncNativeCallerCache();
+      _notifyDataChanged();
+      return true;
+    } catch (e) {
+      debugPrint('Failed to sync leads from server: $e');
+      return false;
+    }
+  }
+
   Future<void> saveLead(LeadEntity lead) async {
+    final existing = _leadsMap[lead.id];
     _leadsMap[lead.id] = lead;
     await _saveToLocalStorage();
+    await _syncNativeCallerCache();
+    _notifyDataChanged();
+
+    if (!AuthService.instance.isLoggedIn) return;
+    try {
+      final body = {
+        'clientName': lead.name,
+        'clientPhone': lead.phoneNumber,
+        'currentStageId': lead.currentStageId,
+        'budgetInr': lead.budgetInr,
+        'preferredLocation': lead.preferredLocation,
+        'inventoryType': lead.inventoryType,
+        'customStageDataJson': jsonEncode(lead.customFieldsData),
+      };
+
+      if (existing != null && existing.isSynced) {
+        await ApiClient.instance.patch('/api/v1/broker/leads/${lead.id}', data: body);
+        _leadsMap[lead.id] = lead.copyWith(isSynced: true);
+      } else {
+        final res = await ApiClient.instance.post('/api/v1/broker/leads', data: body);
+        if (res.data is Map && res.data['id'] != null) {
+          final serverId = res.data['id'].toString();
+          if (serverId != lead.id) {
+            _leadsMap.remove(lead.id);
+          }
+          _leadsMap[serverId] = LeadEntity(
+            id: serverId,
+            name: lead.name,
+            phoneNumber: lead.phoneNumber,
+            currentStageId: lead.currentStageId,
+            budgetInr: lead.budgetInr,
+            preferredLocation: lead.preferredLocation,
+            inventoryType: lead.inventoryType,
+            customFieldsData: lead.customFieldsData,
+            isSynced: true,
+            lastContactedAt: lead.lastContactedAt,
+            createdAt: lead.createdAt,
+            updatedAt: DateTime.now(),
+          );
+        }
+      }
+      await _saveToLocalStorage();
+      await _syncNativeCallerCache();
+      _notifyDataChanged();
+    } catch (e) {
+      debugPrint('Lead sync error (saved locally): $e');
+    }
   }
 
   Future<void> deleteLead(String id) async {
-    _leadsMap.remove(id);
+    final existing = _leadsMap.remove(id);
+    _logsList.removeWhere((log) => log.leadId == id);
     await _saveToLocalStorage();
+    await _syncNativeCallerCache();
+    _notifyDataChanged();
+
+    if (existing != null && existing.isSynced && AuthService.instance.isLoggedIn) {
+      try {
+        await ApiClient.instance.delete('/api/v1/broker/leads/$id');
+      } catch (e) {
+        debugPrint('Lead delete sync error: $e');
+      }
+    }
   }
 
   List<SalesStageEntity> getAllStages() => _stagesMap.values.toList();
@@ -326,18 +384,34 @@ class AppDatabase {
 
     final String leadId = existingLead?.id ?? const Uuid().v4();
 
+    final List<String> existingRemarks = [];
+    final rawHistory = existingLead?.customFieldsData['remarksHistory'];
+    if (rawHistory is List) {
+      existingRemarks.addAll(rawHistory.map((e) => e.toString()));
+    }
+    if (hindiSummary.trim().isNotEmpty) {
+      final stamp = DateFormat('dd MMM hh:mm a').format(now);
+      existingRemarks.insert(0, '[$stamp] ${hindiSummary.trim()}');
+    }
+
+    if (inventoryType.trim().isNotEmpty) {
+      await addPropertyType(inventoryType.trim());
+    }
+
     final updatedLead = LeadEntity(
       id: leadId,
       name: name.isNotEmpty ? name : (existingLead?.name ?? 'Client ($phoneNumber)'),
       phoneNumber: phoneNumber,
       currentStageId: stageId,
-      budgetInr: budgetInr > 0 ? budgetInr : (existingLead?.budgetInr ?? 7500000),
-      preferredLocation: location.isNotEmpty ? location : (existingLead?.preferredLocation ?? 'Noida'),
+      budgetInr: budgetInr > 0 ? budgetInr : (existingLead?.budgetInr ?? 0),
+      preferredLocation: location.isNotEmpty ? location : (existingLead?.preferredLocation ?? 'Not Specified'),
       inventoryType: inventoryType.isNotEmpty ? inventoryType : (existingLead?.inventoryType ?? '2BHK'),
       customFieldsData: {
         ...(existingLead?.customFieldsData ?? {}),
         ...customFields,
+        if (existingRemarks.isNotEmpty) 'remarksHistory': existingRemarks,
       },
+      isSynced: existingLead?.isSynced ?? false,
       lastContactedAt: now,
       createdAt: existingLead?.createdAt ?? now,
       updatedAt: now,
@@ -358,7 +432,195 @@ class AppDatabase {
     _logsList.insert(0, log);
 
     await _saveToLocalStorage();
+    await _syncNativeCallerCache();
+    _notifyDataChanged();
+
+    if (AuthService.instance.isLoggedIn) {
+      try {
+        String targetLeadId = leadId;
+        if (existingLead == null || !existingLead.isSynced) {
+          final createRes = await ApiClient.instance.post('/api/v1/broker/leads', data: {
+            'clientName': updatedLead.name,
+            'clientPhone': updatedLead.phoneNumber,
+            'currentStageId': updatedLead.currentStageId,
+            'budgetInr': updatedLead.budgetInr,
+            'preferredLocation': updatedLead.preferredLocation,
+            'inventoryType': updatedLead.inventoryType,
+            'customStageDataJson': jsonEncode(updatedLead.customFieldsData),
+          });
+          if (createRes.data is Map && createRes.data['id'] != null) {
+            targetLeadId = createRes.data['id'].toString();
+            if (targetLeadId != leadId) {
+              _leadsMap.remove(leadId);
+              _leadsMap[targetLeadId] = LeadEntity(
+                id: targetLeadId,
+                name: updatedLead.name,
+                phoneNumber: updatedLead.phoneNumber,
+                currentStageId: updatedLead.currentStageId,
+                budgetInr: updatedLead.budgetInr,
+                preferredLocation: updatedLead.preferredLocation,
+                inventoryType: updatedLead.inventoryType,
+                customFieldsData: updatedLead.customFieldsData,
+                isSynced: true,
+                lastContactedAt: now,
+                createdAt: updatedLead.createdAt,
+                updatedAt: now,
+              );
+            }
+          }
+        }
+
+        await ApiClient.instance.post('/api/v1/broker/leads/$targetLeadId/interactions', data: {
+          'disposition': actionItem,
+          'note': hindiSummary,
+          'followUp': followUpDate != null ? followUpDate.toIso8601String() : '',
+          'nextStageId': stageId,
+        });
+        if (_leadsMap[targetLeadId] != null) {
+          _leadsMap[targetLeadId] = _leadsMap[targetLeadId]!.copyWith(isSynced: true);
+        }
+        await _saveToLocalStorage();
+        _notifyDataChanged();
+      } catch (e) {
+        debugPrint('Interaction sync error (saved locally): $e');
+      }
+    }
+
     return updatedLead;
+  }
+
+  Future<LeadEntity> autoSaveCallLead(
+    String phoneNumber, {
+    String? contactName,
+    String? remark,
+  }) async {
+    final cleanPhone = phoneNumber.trim();
+    final existingLead = getLeadByPhone(cleanPhone);
+    final now = DateTime.now();
+
+    if (existingLead != null) {
+      final logs = getLogsForLead(existingLead.id);
+      if (logs.isNotEmpty && now.difference(logs.first.createdAt).inSeconds < 90) {
+        return existingLead;
+      }
+    }
+
+    final resolvedName = (contactName != null && contactName.trim().isNotEmpty)
+        ? contactName.trim()
+        : (existingLead?.name ?? 'Caller ($cleanPhone)');
+
+    final resolvedStage = existingLead?.currentStageId ?? 'new_lead';
+    final resolvedNote = (remark != null && remark.trim().isNotEmpty)
+        ? remark.trim()
+        : (existingLead != null
+            ? 'Auto-logged follow-up call'
+            : 'Auto-saved incoming/outgoing call');
+
+    return saveInteractionAndLead(
+      phoneNumber: cleanPhone,
+      name: resolvedName,
+      stageId: resolvedStage,
+      budgetInr: existingLead?.budgetInr ?? 0,
+      location: existingLead?.preferredLocation ?? 'Not Specified',
+      inventoryType: existingLead?.inventoryType ?? '2BHK',
+      hindiSummary: resolvedNote,
+      actionItem: existingLead != null ? 'Follow up call' : 'Initial call logged',
+    );
+  }
+
+  Future<LeadEntity?> processRecordedCallWithAi({
+    required String phoneNumber,
+    required String recordingPath,
+    String? contactName,
+  }) async {
+    final cleanPhone = phoneNumber.trim();
+    if (cleanPhone.isEmpty || recordingPath.trim().isEmpty) return null;
+    final file = File(recordingPath);
+    if (!await file.exists() || await file.length() < 1024) return null;
+    if (!AuthService.instance.isLoggedIn) return null;
+
+    final existingLead = getLeadByPhone(cleanPhone);
+    final pastLogs = existingLead != null ? getLogsForLead(existingLead.id) : <InteractionLogEntity>[];
+    final pastRemarks = pastLogs.take(3).map((l) => l.hindiSummary).where((s) => s.isNotEmpty).join(' | ');
+
+    try {
+      final fileName = file.uri.pathSegments.last;
+      final lower = fileName.toLowerCase();
+      final mime = lower.endsWith('.mp3')
+          ? DioMediaType('audio', 'mpeg')
+          : lower.endsWith('.wav')
+              ? DioMediaType('audio', 'wav')
+              : lower.endsWith('.3gp') || lower.endsWith('.amr')
+                  ? DioMediaType('audio', '3gpp')
+                  : DioMediaType('audio', 'mp4');
+
+      final formData = FormData.fromMap({
+        'audio': await MultipartFile.fromFile(
+          recordingPath,
+          filename: fileName,
+          contentType: mime,
+        ),
+        'existingLeadName': existingLead?.name ?? (contactName ?? ''),
+        'existingStage': existingLead?.currentStageId ?? 'new_lead',
+        'pastRemarks': pastRemarks,
+      });
+
+      final res = await ApiClient.instance.post(
+        '/api/v1/broker/ai/summarize-audio',
+        data: formData,
+        receiveTimeout: const Duration(seconds: 45),
+      );
+      if (res.data is! Map) return null;
+      final ai = Map<String, dynamic>.from(res.data as Map);
+
+      final aiName = ai['clientName']?.toString().trim() ?? '';
+      final resolvedName = aiName.isNotEmpty
+          ? aiName
+          : ((contactName != null && contactName.trim().isNotEmpty)
+              ? contactName.trim()
+              : (existingLead?.name ?? 'Caller ($cleanPhone)'));
+
+      final aiUnit = ai['unitType']?.toString().trim() ?? '';
+      final resolvedUnit = aiUnit.isNotEmpty
+          ? await addPropertyType(aiUnit)
+          : (existingLead?.inventoryType ?? '2BHK');
+
+      final aiBudget = (ai['budgetInr'] as num?)?.toDouble() ?? 0;
+      final resolvedBudget = aiBudget > 0 ? aiBudget : (existingLead?.budgetInr ?? 0);
+
+      final aiLoc = ai['preferredLocation']?.toString().trim() ?? '';
+      final resolvedLoc = aiLoc.isNotEmpty ? aiLoc : (existingLead?.preferredLocation ?? 'Not Specified');
+
+      final aiStage = ai['stageId']?.toString().trim() ?? '';
+      final stageIds = getAllStages().map((s) => s.id).toSet();
+      final resolvedStage = stageIds.contains(aiStage)
+          ? aiStage
+          : (existingLead?.currentStageId ?? 'new_lead');
+
+      final aiRemark = ai['smartRemark']?.toString().trim() ?? '';
+      final resolvedRemark = aiRemark.isNotEmpty ? aiRemark : 'Call recorded & analyzed';
+
+      final aiAction = ai['actionItem']?.toString().trim() ?? '';
+      final resolvedAction = aiAction.isNotEmpty ? aiAction : 'Follow up';
+
+      final aiFollowUp = DateTime.tryParse(ai['followUpDate']?.toString() ?? '');
+
+      return saveInteractionAndLead(
+        phoneNumber: cleanPhone,
+        name: resolvedName,
+        stageId: resolvedStage,
+        budgetInr: resolvedBudget,
+        location: resolvedLoc,
+        inventoryType: resolvedUnit,
+        hindiSummary: resolvedRemark,
+        actionItem: resolvedAction,
+        followUpDate: aiFollowUp,
+        customFields: {'lastRecordingPath': recordingPath},
+      );
+    } catch (e) {
+      debugPrint('Auto audio AI summarize failed: $e');
+      return null;
+    }
   }
 
   // --- Inventory Master CRUD ---
@@ -369,19 +631,128 @@ class AppDatabase {
     return list;
   }
 
+  Future<bool> syncInventoriesFromServer() async {
+    if (!AuthService.instance.isLoggedIn) return false;
+    try {
+      final res = await ApiClient.instance.get('/api/v1/admin/inventory');
+      if (res.data is! List) return false;
+
+      final List<dynamic> list = res.data as List<dynamic>;
+      final List<InventoryEntity> nextItems = [];
+      for (final raw in list) {
+        if (raw is! Map) continue;
+        final map = Map<String, dynamic>.from(raw);
+        List<String> imgs = [];
+        final rawImgs = map['imageUrlsJson']?.toString();
+        if (rawImgs != null && rawImgs.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(rawImgs);
+            if (decoded is List) {
+              imgs = decoded.map((e) => e.toString()).toList();
+            }
+          } catch (_) {}
+        }
+
+        nextItems.add(InventoryEntity(
+          id: map['id']?.toString() ?? const Uuid().v4(),
+          projectName: map['projectName']?.toString() ?? '',
+          unitNumber: map['unitNumber']?.toString() ?? '',
+          unitType: map['unitType']?.toString() ?? '3BHK',
+          superAreaSqft: (map['superAreaSqft'] as num?)?.toDouble() ?? 0.0,
+          askingPriceInr: (map['askingPriceInr'] as num?)?.toDouble() ?? 0.0,
+          status: map['status']?.toString() ?? 'AVAILABLE',
+          location: map['location']?.toString() ?? '',
+          imageUrls: imgs,
+          isSynced: true,
+          createdAt: DateTime.tryParse(map['createdAt']?.toString() ?? '') ?? DateTime.now(),
+        ));
+      }
+
+      _inventoryList
+        ..clear()
+        ..addAll(nextItems);
+      await _saveToLocalStorage();
+      await _syncNativeCallerCache();
+      _notifyDataChanged();
+      return true;
+    } catch (e) {
+      debugPrint('Failed to sync inventories from server: $e');
+      return false;
+    }
+  }
+
   Future<void> saveInventory(InventoryEntity item) async {
     final index = _inventoryList.indexWhere((i) => i.id == item.id);
+    final existingSynced = index >= 0 && _inventoryList[index].isSynced;
     if (index >= 0) {
       _inventoryList[index] = item;
     } else {
       _inventoryList.insert(0, item);
     }
     await _saveToLocalStorage();
+    await _syncNativeCallerCache();
+    _notifyDataChanged();
+
+    if (!AuthService.instance.isLoggedIn) return;
+    try {
+      final body = {
+        'projectName': item.projectName,
+        'unitNumber': item.unitNumber,
+        'unitType': item.unitType,
+        'superAreaSqft': item.superAreaSqft,
+        'askingPriceInr': item.askingPriceInr,
+        'status': item.status,
+        'location': item.location,
+        'imageUrlsJson': jsonEncode(item.imageUrls),
+      };
+      if (existingSynced) {
+        await ApiClient.instance.patch('/api/v1/broker/inventory/${item.id}', data: body);
+      } else {
+        final res = await ApiClient.instance.post('/api/v1/broker/inventory', data: body);
+        if (res.data is Map && res.data['id'] != null) {
+          final serverId = res.data['id'].toString();
+          final idx = _inventoryList.indexWhere((i) => i.id == item.id);
+          if (idx >= 0) {
+            _inventoryList[idx] = InventoryEntity(
+              id: serverId,
+              projectName: item.projectName,
+              unitNumber: item.unitNumber,
+              unitType: item.unitType,
+              superAreaSqft: item.superAreaSqft,
+              askingPriceInr: item.askingPriceInr,
+              status: item.status,
+              location: item.location,
+              customSpecs: item.customSpecs,
+              imageUrls: item.imageUrls,
+              isSynced: true,
+              createdAt: item.createdAt,
+            );
+          }
+        }
+      }
+      await _saveToLocalStorage();
+      await _syncNativeCallerCache();
+      _notifyDataChanged();
+    } catch (e) {
+      debugPrint('Inventory sync error (saved locally): $e');
+    }
   }
 
   Future<void> deleteInventory(String id) async {
+    final idx = _inventoryList.indexWhere((i) => i.id == id);
+    final wasSynced = idx >= 0 && _inventoryList[idx].isSynced;
     _inventoryList.removeWhere((i) => i.id == id);
     await _saveToLocalStorage();
+    await _syncNativeCallerCache();
+    _notifyDataChanged();
+
+    if (wasSynced && AuthService.instance.isLoggedIn) {
+      try {
+        await ApiClient.instance.delete('/api/v1/broker/inventory/$id');
+      } catch (e) {
+        debugPrint('Inventory delete sync error: $e');
+      }
+    }
   }
 
   InventoryEntity? getInventoryById(String id) {
@@ -390,5 +761,20 @@ class AppDatabase {
     } catch (_) {
       return null;
     }
+  }
+
+  Future<bool> syncAllFromServer() async {
+    final results = await Future.wait([
+      syncLeadsFromServer(),
+      syncInventoriesFromServer(),
+    ]);
+    return results.every((ok) => ok);
+  }
+
+  Future<void> clearAllData() async {
+    _leadsMap.clear();
+    _logsList.clear();
+    _inventoryList.clear();
+    await _saveToLocalStorage();
   }
 }

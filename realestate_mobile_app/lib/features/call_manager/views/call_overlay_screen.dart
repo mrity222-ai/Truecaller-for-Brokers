@@ -1,0 +1,126 @@
+import 'package:flutter/material.dart';
+import '../../../core/native_bridge/call_overlay_bridge.dart';
+import '../../../core/theme/app_theme.dart';
+import 'post_call_review_dialog.dart';
+
+class CallOverlayScreen extends StatefulWidget {
+  const CallOverlayScreen({super.key});
+
+  @override
+  State<CallOverlayScreen> createState() => _CallOverlayScreenState();
+}
+
+class _CallOverlayScreenState extends State<CallOverlayScreen> {
+  bool _hasOverlayPermission = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkPermission();
+  }
+
+  Future<void> _checkPermission() async {
+    final hasPerm = await CallOverlayBridge.checkOverlayPermission();
+    if (mounted) {
+      setState(() {
+        _hasOverlayPermission = hasPerm;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 90),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: AppTheme.cardDecoration(radius: 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Call card',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  "See a client's history and Hindi summary when they call.",
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: AppTheme.textSecondary,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  _hasOverlayPermission ? 'Permission granted' : 'Permission required',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: _hasOverlayPermission ? AppTheme.successGreen : Colors.orange.shade800,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                AppTheme.primaryButton(
+                  label: 'Test card',
+                  onPressed: () async {
+                    await CallOverlayBridge.showFloatingOverlay(
+                      clientName: 'Incoming Client Call',
+                      clientStage: 'Active Inquiry',
+                      lastSummary: 'Overlay active — ready to display client deal context.',
+                      icebreaker: 'Confirm preferred site visit time.',
+                      phoneNumber: '',
+                    );
+                  },
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: AppTheme.secondaryButton(
+                        label: 'Hide card',
+                        onPressed: () async {
+                          await CallOverlayBridge.hideFloatingOverlay();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: AppTheme.secondaryButton(
+                        label: 'Permission',
+                        onPressed: () async {
+                          await CallOverlayBridge.requestOverlayPermission();
+                          await _checkPermission();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                AppTheme.secondaryButton(
+                  label: 'Open call update',
+                  onPressed: () {
+                    PostCallReviewDialog.show(
+                      context,
+                      phoneNumber: '',
+                      initialName: '',
+                      suggestedSummary: '',
+                      suggestedActionable: '',
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

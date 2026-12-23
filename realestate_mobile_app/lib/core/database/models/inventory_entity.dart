@@ -8,6 +8,8 @@ class InventoryEntity {
   final String status; // 'AVAILABLE', 'BLOCKED', 'SOLD'
   final String location;
   final Map<String, dynamic> customSpecs;
+  final List<String> imageUrls;
+  final bool isSynced;
   final DateTime createdAt;
 
   InventoryEntity({
@@ -20,6 +22,8 @@ class InventoryEntity {
     this.status = 'AVAILABLE',
     required this.location,
     this.customSpecs = const {},
+    this.imageUrls = const [],
+    this.isSynced = false,
     required this.createdAt,
   });
 
@@ -33,6 +37,8 @@ class InventoryEntity {
     'status': status,
     'location': location,
     'customSpecs': customSpecs,
+    'imageUrls': imageUrls,
+    'isSynced': isSynced,
     'createdAt': createdAt.toIso8601String(),
   };
 
@@ -46,6 +52,8 @@ class InventoryEntity {
     status: json['status'] as String? ?? 'AVAILABLE',
     location: json['location'] as String? ?? '',
     customSpecs: Map<String, dynamic>.from(json['customSpecs'] as Map? ?? {}),
+    imageUrls: (json['imageUrls'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+    isSynced: json['isSynced'] as bool? ?? false,
     createdAt: DateTime.parse(json['createdAt'] as String),
   );
 }

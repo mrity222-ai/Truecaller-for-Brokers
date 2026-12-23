@@ -10,6 +10,9 @@
 .svn/
 migrate_working_dir/
 server_log.txt
+data/
+*.mv.db
+*.trace.db
 
 # IntelliJ related
 *.iml
@@ -49,6 +52,10 @@ realestate_backend_api/build/
 realestate_backend_api/.gradle/
 realestate_backend_api/*.jar
 realestate_backend_api/*.war
+
+# React / Node specific
+realestate_web_react/node_modules/
+realestate_web_react/dist/
 
 # Documentation and Readme exclusions (Pure code repository)
 *.md

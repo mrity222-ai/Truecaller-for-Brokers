@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  font-family: 'Inter', sans-serif;
+  background-color: #F8FAFC;
+}
+
+h1, h2, h3, h4, h5, h6, .font-heading {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.dark .admin-dark-scope .bg-white {
+  background-color: #0f172a;
+}
+
+.dark .admin-dark-scope .bg-slate-50 {
+  background-color: #1e293b;
+}
+
+.dark .admin-dark-scope .border-slate-200,
+.dark .admin-dark-scope .border-slate-100 {
+  border-color: #1e293b;
+}
+
+.dark .admin-dark-scope .border-slate-300 {
+  border-color: #334155;
+}
+
+.dark .admin-dark-scope .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #1e293b;
+}
+
+.dark .admin-dark-scope .text-slate-900,
+.dark .admin-dark-scope .text-slate-800,
+.dark .admin-dark-scope .text-blue-950,
+.dark .admin-dark-scope .text-purple-950 {
+  color: #f8fafc;
+}
+
+.dark .admin-dark-scope .text-slate-700,
+.dark .admin-dark-scope .text-slate-600 {
+  color: #cbd5e1;
+}
+
+.dark .admin-dark-scope .text-slate-500 {
+  color: #94a3b8;
+}
+
+.dark .admin-dark-scope input:not([type="checkbox"]),
+.dark .admin-dark-scope select,
+.dark .admin-dark-scope textarea {
+  background-color: #1e293b;
+  color: #f8fafc;
+  border-color: #334155;
+}
+
+.dark .admin-dark-scope tbody tr:hover {
+  background-color: rgba(30, 41, 59, 0.55);
+}
