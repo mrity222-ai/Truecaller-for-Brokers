@@ -26,7 +26,7 @@ public class AnalyticsService {
     @Transactional(readOnly = true)
     public CompanyMacroMetricsDto getCompanyMacroMetrics(UUID companyId) {
         Company company = companyRepository.findById(companyId).orElse(null);
-        String compName = company != null ? company.getCompanyName() : "RealEstate Agency";
+        String compName = company != null ? company.getCompanyName() : "Truecaller-for-Brokers";
 
         List<LeadEntity> leads = leadRepository.findByCompanyId(companyId);
         List<BrokerUser> brokers = brokerRepository.findByCompanyId(companyId);

@@ -13,7 +13,7 @@
     <artifactId>realestate-backend-api</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <name>realestate-backend-api</name>
-    <description>Multi-Tenant Real Estate CRM Backend with Delta Sync, Spatial/Temporal Analytics, and Story Generator</description>
+    <description>Multi-Tenant Truecaller-for-Brokers Backend with Delta Sync, Spatial/Temporal Analytics, and Story Generator</description>
 
     <properties>
         <java.version>21</java.version>

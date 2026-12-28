@@ -161,7 +161,7 @@ public class StoryService {
                     <a href="https://wa.me/%s?text=Hi%%20%s,%%20I%%20am%%20interested%%20in%%20%s%%20(%s)%%20listed%%20at%%20%s.%%20Please%%20share%%20more%%20details." class="whatsapp-btn">
                         <span>💬 Chat on WhatsApp with %s</span>
                     </a>
-                    <p class="broker-tag">Shared via RealEstate Smart Pro • Direct Owner Deal</p>
+                    <p class="broker-tag">Shared via Truecaller-for-Brokers • Direct Owner Deal</p>
                 </div>
             </div>
         </body>

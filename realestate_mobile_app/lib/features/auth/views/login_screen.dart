@@ -95,7 +95,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         const Text(
-                          'RealEstate Pro',
+                          'Truecaller-for-Brokers',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 24,

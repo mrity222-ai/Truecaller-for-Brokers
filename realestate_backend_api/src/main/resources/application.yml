@@ -38,7 +38,7 @@ spring:
 
 app:
   bootstrap:
-    company-name: ${APP_BOOTSTRAP_COMPANY_NAME:RealEstate Pro Agency}
+    company-name: ${APP_BOOTSTRAP_COMPANY_NAME:Truecaller-for-Brokers}
     admin-name: ${APP_BOOTSTRAP_ADMIN_NAME:System Admin}
     admin-phone: ${APP_BOOTSTRAP_ADMIN_PHONE:}
     admin-password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}

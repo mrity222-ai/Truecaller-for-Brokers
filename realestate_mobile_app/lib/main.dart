@@ -33,7 +33,7 @@ class RealEstateApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'RealEstate Pro CRM',
+      title: 'Truecaller-for-Brokers',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -476,7 +476,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> with WidgetsB
       case 4:
         return 'Settings';
       default:
-        return 'RealEstate CRM';
+        return 'Truecaller-for-Brokers';
     }
   }
 }

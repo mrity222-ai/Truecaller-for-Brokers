@@ -1,6 +1,6 @@
-# Real Estate CRM
+# Truecaller-for-Brokers
 
-Multi-tenant Real Estate CRM with a Spring Boot 3.4.5 backend (Java 21 + PostgreSQL 16 + Flyway), React web panel (embedded into the backend JAR), and Flutter Android app.
+Multi-tenant Truecaller-for-Brokers platform with a Spring Boot 3.4.5 backend (Java 21 + PostgreSQL 16 + Flyway), React web panel (embedded into the backend JAR), and Flutter Android app.
 
 ## Repository Layout
 

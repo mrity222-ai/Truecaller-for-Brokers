@@ -14,7 +14,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   String _brokerName = 'Broker Profile';
-  String _agencyName = 'RealEstate Pro Agency';
+  String _agencyName = 'Truecaller-for-Brokers';
   String _reraNumber = '';
   String _brokerPhone = '';
 
