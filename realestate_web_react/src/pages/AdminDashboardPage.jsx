@@ -80,7 +80,7 @@ export default function AdminDashboardPage() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('admin_dark_mode') === 'true');
   const [companyInfo, setCompanyInfo] = useState({
-    companyName: user?.companyName || 'Truecaller-for-Brokers',
+    companyName: user?.companyName || 'Broker CRM',
     reraRegistrationNumber: 'RERA-PENDING',
   });
 
@@ -110,7 +110,7 @@ export default function AdminDashboardPage() {
 
     if (pRes.status === 'fulfilled' && pRes.value) {
       setCompanyInfo({
-        companyName: pRes.value.companyName || 'Truecaller-for-Brokers',
+        companyName: pRes.value.companyName || 'Broker CRM',
         reraRegistrationNumber: pRes.value.reraRegistrationNumber || 'RERA-PENDING',
       });
     } else if (pRes.status === 'rejected' && /not found/i.test(pRes.reason?.message || '')) {

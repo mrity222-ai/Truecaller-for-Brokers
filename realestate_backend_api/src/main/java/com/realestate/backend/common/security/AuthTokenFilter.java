@@ -70,6 +70,7 @@ public class AuthTokenFilter extends OncePerRequestFilter {
 
     private boolean isAdminOnlyMutationOrRoster(String path, String method) {
         if (path.startsWith("/api/v1/admin/brokers")) return true;
+        if (path.startsWith("/api/v1/admin/ai")) return true;
         if (path.startsWith("/api/v1/admin/leads/") && path.endsWith("/assign")) return true;
         if (path.startsWith("/api/v1/admin/inventory") && !"GET".equalsIgnoreCase(method)) return true;
         return false;

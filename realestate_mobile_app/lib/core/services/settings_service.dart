@@ -15,6 +15,7 @@ class AppSettingsModel {
   String overlayTriggerFilter;
   bool autoPostCallPopup;
   bool isKeywordSpotterEnabled;
+  bool cloudAiConsent;
   String aiLanguage;
   int coldWarningDays;
   bool morningBriefingAlert;
@@ -33,6 +34,7 @@ class AppSettingsModel {
     this.overlayTriggerFilter = 'Clients & Unknown',
     this.autoPostCallPopup = true,
     this.isKeywordSpotterEnabled = true,
+    this.cloudAiConsent = true,
     this.aiLanguage = 'Hinglish',
     this.coldWarningDays = 5,
     this.morningBriefingAlert = true,
@@ -52,6 +54,7 @@ class AppSettingsModel {
         'overlayTriggerFilter': overlayTriggerFilter,
         'autoPostCallPopup': autoPostCallPopup,
         'isKeywordSpotterEnabled': isKeywordSpotterEnabled,
+        'cloudAiConsent': cloudAiConsent,
         'aiLanguage': aiLanguage,
         'coldWarningDays': coldWarningDays,
         'morningBriefingAlert': morningBriefingAlert,
@@ -71,6 +74,7 @@ class AppSettingsModel {
         overlayTriggerFilter: json['overlayTriggerFilter'] as String? ?? 'Clients & Unknown',
         autoPostCallPopup: json['autoPostCallPopup'] as bool? ?? true,
         isKeywordSpotterEnabled: json['isKeywordSpotterEnabled'] as bool? ?? true,
+        cloudAiConsent: json['cloudAiConsent'] as bool? ?? true,
         aiLanguage: json['aiLanguage'] as String? ?? 'Hinglish',
         coldWarningDays: json['coldWarningDays'] as int? ?? 5,
         morningBriefingAlert: json['morningBriefingAlert'] as bool? ?? true,

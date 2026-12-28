@@ -36,27 +36,70 @@ class _InventoryListScreenState extends State<InventoryListScreen> {
   }
 
   Future<void> _shareStoryLink(InventoryEntity item) async {
+    final brokerId = AuthService.instance.currentSession?.userId ?? '';
+    if (!AuthService.instance.isLoggedIn || brokerId.trim().isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please sign in first to generate a shareable story link.'),
+            backgroundColor: AppTheme.dangerRed,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (!item.isSynced) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('This property is not synced yet. Please sync first before sharing.'),
+            backgroundColor: AppTheme.dangerRed,
+          ),
+        );
+      }
+      return;
+    }
+
     final baseUrl = SettingsService.instance.current.serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    String storyUrl = '$baseUrl/s/${item.id}';
     try {
-      final brokerId = AuthService.instance.currentSession?.userId ?? item.id;
       final res = await ApiClient.instance.post(
         '/api/v1/stories/generate',
         queryParameters: {'unitId': item.id, 'brokerId': brokerId},
       );
-      if (res.data is Map && res.data['shortCode'] != null) {
-        storyUrl = '$baseUrl/s/${res.data['shortCode']}';
+      String? storyUrl;
+      if (res.data is Map) {
+        final serverUrl = res.data['storyUrl']?.toString().trim() ?? '';
+        final shortCode = res.data['shortCode']?.toString().trim() ?? '';
+        if (serverUrl.isNotEmpty) {
+          storyUrl = serverUrl;
+        } else if (shortCode.isNotEmpty) {
+          storyUrl = '$baseUrl/s/$shortCode';
+        }
       }
-    } catch (_) {}
 
-    await Clipboard.setData(ClipboardData(text: storyUrl));
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Story link copied: $storyUrl'),
-          backgroundColor: AppTheme.indigoBottom,
-        ),
-      );
+      if (storyUrl == null || storyUrl.isEmpty) {
+        throw StateError('Missing story link in server response');
+      }
+
+      await Clipboard.setData(ClipboardData(text: storyUrl));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Story link copied: $storyUrl'),
+            backgroundColor: AppTheme.indigoBottom,
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not create story link. Please sign in or sync this property first.'),
+            backgroundColor: AppTheme.dangerRed,
+          ),
+        );
+      }
     }
   }
 

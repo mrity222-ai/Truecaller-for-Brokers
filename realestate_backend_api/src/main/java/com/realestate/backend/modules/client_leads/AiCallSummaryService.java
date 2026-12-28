@@ -27,6 +27,7 @@ import java.util.regex.Pattern;
 public class AiCallSummaryService {
 
     private final ObjectMapper objectMapper;
+    private final AiSettingsService aiSettingsService;
 
     @Value("${app.ai.gemini-api-key:}")
     private String geminiApiKey;
@@ -39,7 +40,16 @@ public class AiCallSummaryService {
             .build();
 
     public Map<String, Object> summarizeCall(AiCallSummaryRequest req) {
+        return summarizeCall(req, null);
+    }
+
+    public Map<String, Object> summarizeCall(AiCallSummaryRequest req, String companyId) {
         String transcript = req.getTranscript().trim();
+        if (!aiSettingsService.isCloudSummaryEnabled(companyId)) {
+            Map<String, Object> fallback = buildFallbackSummary(transcript, req);
+            fallback.put("aiMode", "disabled");
+            return fallback;
+        }
         if (geminiApiKey != null && !geminiApiKey.isBlank()) {
             try {
                 Map<String, Object> geminiResult = callGemini(transcript, req);
@@ -61,6 +71,30 @@ public class AiCallSummaryService {
             String existingStage,
             String pastRemarks
     ) {
+        return summarizeAudio(audioBytes, mimeType, existingLeadName, existingStage, pastRemarks, null);
+    }
+
+    public Map<String, Object> summarizeAudio(
+            byte[] audioBytes,
+            String mimeType,
+            String existingLeadName,
+            String existingStage,
+            String pastRemarks,
+            String companyId
+    ) {
+        if (!aiSettingsService.isCloudSummaryEnabled(companyId)) {
+            Map<String, Object> disabled = new LinkedHashMap<>();
+            disabled.put("aiMode", "disabled");
+            disabled.put("clientName", safeStr(existingLeadName));
+            disabled.put("unitType", "");
+            disabled.put("budgetInr", 0);
+            disabled.put("preferredLocation", "");
+            disabled.put("stageId", existingStage != null && !existingStage.isBlank() ? existingStage : "new_lead");
+            disabled.put("followUpDate", "");
+            disabled.put("actionItem", "Cloud AI disabled by admin");
+            disabled.put("smartRemark", "Call recording attached (cloud AI summary disabled by admin)");
+            return disabled;
+        }
         if (audioBytes == null || audioBytes.length == 0) {
             return Map.of("aiMode", "fallback", "smartRemark", "Call recorded (empty audio)");
         }

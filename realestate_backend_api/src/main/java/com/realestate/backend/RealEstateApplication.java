@@ -27,7 +27,7 @@ public class RealEstateApplication {
             CompanyRepository companyRepo,
             BrokerUserRepository brokerRepo,
             PasswordHashService passwordHashService,
-            @Value("${app.bootstrap.company-name:Truecaller-for-Brokers}") String companyName,
+            @Value("${app.bootstrap.company-name:Broker CRM}") String companyName,
             @Value("${app.bootstrap.admin-name:System Admin}") String adminName,
             @Value("${app.bootstrap.admin-phone:}") String adminPhone,
             @Value("${app.bootstrap.admin-password:}") String adminPassword
@@ -36,7 +36,7 @@ public class RealEstateApplication {
             Company company;
             if (companyRepo.count() == 0) {
                 company = Company.builder()
-                        .companyName(companyName.isBlank() ? "Truecaller-for-Brokers" : companyName.trim())
+                        .companyName(companyName.isBlank() ? "Broker CRM" : companyName.trim())
                         .reraRegistrationNumber("RERA-PENDING")
                         .createdAt(LocalDateTime.now())
                         .build();

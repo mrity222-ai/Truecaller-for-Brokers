@@ -8,6 +8,7 @@ import '../../../core/database/models/interaction_log_entity.dart';
 import '../../../core/native_bridge/call_overlay_bridge.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/services/settings_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../on_device_ai/stt/speech_recognition_service.dart';
 import '../../on_device_ai/nlp/entity_extractor.dart';
@@ -191,6 +192,10 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
   Future<void> _summarizeDetectedRecording() async {
     final path = _detectedRecording?['path']?.toString() ?? '';
     if (path.isEmpty || _isAiSummarizing) return;
+    if (!SettingsService.instance.current.cloudAiConsent) {
+      setState(() => _speechError = 'Cloud AI consent is OFF in Settings. Enable it with client consent to run AI Summary.');
+      return;
+    }
     setState(() {
       _isAiSummarizing = true;
       _speechError = null;
@@ -260,6 +265,7 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
         !_autoAiTriggered &&
         !_isAiSummarizing &&
         AuthService.instance.isLoggedIn &&
+        SettingsService.instance.current.cloudAiConsent &&
         (_summaryController.text.trim().isEmpty ||
             _summaryController.text.trim().startsWith('Auto-saved') ||
             _summaryController.text.trim().startsWith('Auto-logged'))) {
@@ -295,7 +301,10 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
   }
 
   Future<void> _applyExtractedTranscript(String transcript) async {
-    final extracted = EntityExtractor.extract(transcript);
+    final extracted = EntityExtractor.extract(
+      transcript,
+      customLocalities: AppDatabase.instance.getCustomLocalities(),
+    );
     String resolvedUnitType = _selectedInventoryType;
     if (extracted.unitType.trim().isNotEmpty) {
       resolvedUnitType = await AppDatabase.instance.addPropertyType(extracted.unitType);
@@ -584,6 +593,13 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
                   ],
                 ),
               ),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'Privacy: AI Summary sends call audio to cloud AI (Gemini). Ensure broker & client consent before proceeding.',
+                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                ),
+              ),
             ],
 
             if (_recordingPermRequired) ...[
@@ -652,6 +668,13 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
                       ),
                     ),
                   ],
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'Privacy: AI Summary sends call audio to cloud AI (Gemini). Ensure broker & client consent before proceeding.',
+                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                 ),
               ),
             ],

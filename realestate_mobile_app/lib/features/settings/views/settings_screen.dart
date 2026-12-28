@@ -14,7 +14,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   String _brokerName = 'Broker Profile';
-  String _agencyName = 'Truecaller-for-Brokers';
+  String _agencyName = 'Broker CRM';
   String _reraNumber = '';
   String _brokerPhone = '';
 
@@ -27,6 +27,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _overlayTriggerFilter = 'Clients and unknown';
   bool _autoPostCallPopup = true;
   bool _isKeywordSpotterEnabled = true;
+  bool _cloudAiConsent = true;
+  final TextEditingController _localityController = TextEditingController();
+
+  @override
+  void dispose() {
+    _localityController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -54,6 +62,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           : s.overlayTriggerFilter;
       _autoPostCallPopup = s.autoPostCallPopup;
       _isKeywordSpotterEnabled = s.isKeywordSpotterEnabled;
+      _cloudAiConsent = s.cloudAiConsent;
     });
   }
 
@@ -72,6 +81,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         overlayTriggerFilter: _overlayTriggerFilter,
         autoPostCallPopup: _autoPostCallPopup,
         isKeywordSpotterEnabled: _isKeywordSpotterEnabled,
+        cloudAiConsent: _cloudAiConsent,
       ),
     );
   }
@@ -416,8 +426,106 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ],
                 ),
+                const Divider(height: 16),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Cloud AI call summary (Gemini)',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                          ),
+                          SizedBox(height: 3),
+                          Text(
+                            'Call audio is sent to cloud AI (Gemini) for summaries. Turn on only with broker & client consent.',
+                            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: _cloudAiConsent,
+                      activeTrackColor: AppTheme.indigoBottom,
+                      onChanged: (val) async {
+                        setState(() => _cloudAiConsent = val);
+                        await _persistSettings();
+                      },
+                    ),
+                  ],
+                ),
               ],
             ),
+          ),
+          const SizedBox(height: 14),
+
+          ValueListenableBuilder<int>(
+            valueListenable: AppDatabase.instance.dataVersionNotifier,
+            builder: (context, _, __) {
+              final customLocalities = AppDatabase.instance.getCustomLocalities();
+              return Container(
+                padding: const EdgeInsets.all(18),
+                decoration: AppTheme.cardDecoration(radius: 22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Company localities',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'MP & UP cities are built in. Add your local areas for better call detection.',
+                      style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _localityController,
+                            decoration: AppTheme.inputDecoration(hintText: 'e.g. Gomti Nagar, Vijay Nagar'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 82,
+                          child: AppTheme.primaryButton(
+                            label: 'Add',
+                            onPressed: () async {
+                              final text = _localityController.text.trim();
+                              if (text.isEmpty) return;
+                              await AppDatabase.instance.addCustomLocality(text);
+                              _localityController.clear();
+                              if (mounted) setState(() {});
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (customLocalities.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: customLocalities.map((loc) {
+                          return InputChip(
+                            label: Text(loc, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                            backgroundColor: const Color(0xFFEAEBFA),
+                            onDeleted: () async {
+                              await AppDatabase.instance.removeCustomLocality(loc);
+                              if (mounted) setState(() {});
+                            },
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            },
           ),
           const SizedBox(height: 14),
 

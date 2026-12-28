@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../network/api_client.dart';
 import '../native_bridge/call_overlay_bridge.dart';
 import '../services/auth_service.dart';
+import '../services/settings_service.dart';
 import 'package:intl/intl.dart';
 import 'models/lead_entity.dart';
 import 'models/sales_stage_entity.dart';
@@ -35,6 +36,7 @@ class AppDatabase {
   final List<InteractionLogEntity> _logsList = [];
   final List<InventoryEntity> _inventoryList = [];
   final List<String> _propertyTypes = List<String>.from(defaultPropertyTypes);
+  final Map<String, List<String>> _customLocalitiesByCompany = {};
   final Map<String, Future<void>> _phoneLocks = {};
   final Set<String> _pendingSyncPhones = {};
   final ValueNotifier<int> dataVersionNotifier = ValueNotifier<int>(0);
@@ -78,6 +80,7 @@ class AppDatabase {
         'logs': _logsList.map((l) => l.toJson()).toList(),
         'inventories': _inventoryList.map((i) => i.toJson()).toList(),
         'propertyTypes': _propertyTypes,
+        'customLocalitiesByCompany': _customLocalitiesByCompany,
       };
       await file.writeAsString(jsonEncode(data));
     } catch (e) {
@@ -125,6 +128,19 @@ class AppDatabase {
           }
         }
       }
+
+      if (data.containsKey('customLocalitiesByCompany') && data['customLocalitiesByCompany'] is Map) {
+        _customLocalitiesByCompany.clear();
+        final map = data['customLocalitiesByCompany'] as Map;
+        map.forEach((companyKey, rawList) {
+          if (rawList is List) {
+            _customLocalitiesByCompany[companyKey.toString()] = rawList
+                .map((e) => e.toString().trim())
+                .where((s) => s.isNotEmpty)
+                .toList();
+          }
+        });
+      }
     } catch (e) {
       debugPrint('Error loading from local storage: $e');
     }
@@ -154,6 +170,36 @@ class AppDatabase {
     await _saveToLocalStorage();
     _notifyDataChanged();
     return clean;
+  }
+
+  String _currentCompanyScopeKey() {
+    final cid = AuthService.instance.currentSession?.companyId ?? '';
+    return cid.trim().isNotEmpty ? cid.trim() : 'default';
+  }
+
+  List<String> getCustomLocalities() {
+    final key = _currentCompanyScopeKey();
+    return List<String>.from(_customLocalitiesByCompany[key] ?? const []);
+  }
+
+  Future<void> addCustomLocality(String rawLocality) async {
+    final clean = rawLocality.trim();
+    if (clean.isEmpty) return;
+    final key = _currentCompanyScopeKey();
+    final list = _customLocalitiesByCompany.putIfAbsent(key, () => []);
+    if (list.any((e) => e.toLowerCase() == clean.toLowerCase())) return;
+    list.add(clean);
+    await _saveToLocalStorage();
+    _notifyDataChanged();
+  }
+
+  Future<void> removeCustomLocality(String locality) async {
+    final key = _currentCompanyScopeKey();
+    final list = _customLocalitiesByCompany[key];
+    if (list == null) return;
+    list.removeWhere((e) => e.toLowerCase() == locality.trim().toLowerCase());
+    await _saveToLocalStorage();
+    _notifyDataChanged();
   }
 
   List<LeadEntity> getAllLeads() {
@@ -846,6 +892,7 @@ class AppDatabase {
     final file = File(recordingPath);
     if (!await file.exists() || await file.length() < 1024) return null;
     if (!AuthService.instance.isLoggedIn) return null;
+    if (!SettingsService.instance.current.cloudAiConsent) return null;
 
     final existingLead = getLeadByPhone(cleanPhone);
     final pastLogs = existingLead != null ? getLogsForLead(existingLead.id) : <InteractionLogEntity>[];

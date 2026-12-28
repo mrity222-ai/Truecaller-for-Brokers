@@ -17,14 +17,28 @@ import java.util.Map;
 public class AiCallSummaryController {
 
     private final AiCallSummaryService aiCallSummaryService;
+    private final AiSettingsService aiSettingsService;
+
+    @GetMapping("/settings")
+    public ResponseEntity<Map<String, Object>> getBrokerAiSettings(
+            @RequestAttribute(value = "authCompanyId", required = false) String authCompanyId
+    ) {
+        return ResponseEntity.ok(Map.of(
+                "cloudSummaryEnabled", aiSettingsService.isCloudSummaryEnabled(authCompanyId)
+        ));
+    }
 
     @PostMapping("/summarize-call")
-    public ResponseEntity<Map<String, Object>> summarizeCall(@Valid @RequestBody AiCallSummaryRequest req) {
-        return ResponseEntity.ok(aiCallSummaryService.summarizeCall(req));
+    public ResponseEntity<Map<String, Object>> summarizeCall(
+            @RequestAttribute(value = "authCompanyId", required = false) String authCompanyId,
+            @Valid @RequestBody AiCallSummaryRequest req
+    ) {
+        return ResponseEntity.ok(aiCallSummaryService.summarizeCall(req, authCompanyId));
     }
 
     @PostMapping(value = "/summarize-audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Map<String, Object>> summarizeAudio(
+            @RequestAttribute(value = "authCompanyId", required = false) String authCompanyId,
             @RequestParam("audio") MultipartFile audio,
             @RequestParam(value = "existingLeadName", required = false) String existingLeadName,
             @RequestParam(value = "existingStage", required = false) String existingStage,
@@ -36,7 +50,8 @@ public class AiCallSummaryController {
                         audio.getContentType(),
                         existingLeadName,
                         existingStage,
-                        pastRemarks
+                        pastRemarks,
+                        authCompanyId
                 )
         );
     }

@@ -25,7 +25,64 @@ class ExtractedLeadPayload {
 }
 
 class EntityExtractor {
-  static ExtractedLeadPayload extract(String transcript) {
+  static const List<({String canonical, List<String> patterns})> _defaultLocalities = [
+    // Uttar Pradesh (major cities & localities first)
+    (canonical: 'Sushant Golf City, Lucknow', patterns: ['sushant golf city', 'सुशांत गोल्फ सिटी']),
+    (canonical: 'Gomti Nagar Extension, Lucknow', patterns: ['gomti nagar extension', 'gomti nagar ext', 'गोमती नगर एक्सटेंशन']),
+    (canonical: 'Gomti Nagar, Lucknow', patterns: ['gomti nagar', 'गोमती नगर']),
+    (canonical: 'Hazratganj, Lucknow', patterns: ['hazratganj', 'हजरतगंज']),
+    (canonical: 'Indira Nagar, Lucknow', patterns: ['indira nagar lucknow', 'indiranagar lucknow', 'इंदिरा नगर']),
+    (canonical: 'Aliganj, Lucknow', patterns: ['aliganj', 'अलीगंज']),
+    (canonical: 'Lucknow', patterns: ['lucknow', 'लखनऊ']),
+    (canonical: 'Kanpur', patterns: ['kanpur', 'कानपुर']),
+    (canonical: 'Varanasi', patterns: ['varanasi', 'banaras', 'benaras', 'वाराणसी', 'बनारस']),
+    (canonical: 'Prayagraj', patterns: ['prayagraj', 'allahabad', 'प्रयागराज', 'इलाहाबाद']),
+    (canonical: 'Agra', patterns: ['agra', 'आगरा']),
+    (canonical: 'Gorakhpur', patterns: ['gorakhpur', 'गोरखपुर']),
+    (canonical: 'Meerut', patterns: ['meerut', 'मेरठ']),
+    (canonical: 'Bareilly', patterns: ['bareilly', 'बरेली']),
+    (canonical: 'Jhansi', patterns: ['jhansi', 'झांसी']),
+    (canonical: 'Ayodhya', patterns: ['ayodhya', 'faizabad', 'अयोध्या', 'फैजाबाद']),
+    (canonical: 'Aligarh', patterns: ['aligarh', 'अलीगढ़']),
+    (canonical: 'Moradabad', patterns: ['moradabad', 'मुरादाबाद']),
+    (canonical: 'Mathura', patterns: ['mathura', 'मथुरा']),
+    (canonical: 'Ghaziabad', patterns: ['ghaziabad', 'गाजियाबाद']),
+    (canonical: 'Greater Noida West', patterns: ['greater noida west', 'noida extension', 'ग्रेटर नोएडा वेस्ट', 'नोएडा एक्सटेंशन']),
+    (canonical: 'Greater Noida', patterns: ['greater noida', 'ग्रेटर नोएडा']),
+    (canonical: 'Noida Sector 150', patterns: ['sector 150', 'सेक्टर 150']),
+    (canonical: 'Noida Sector 137', patterns: ['sector 137', 'सेक्टर 137']),
+    (canonical: 'Noida Sector 62', patterns: ['sector 62', 'सेक्टर 62']),
+    (canonical: 'Yamuna Expressway', patterns: ['yamuna expressway', 'यमुना एक्सप्रेसवे']),
+    (canonical: 'Noida Expressway', patterns: ['noida expressway', 'नोएडा एक्सप्रेसवे']),
+    (canonical: 'Noida', patterns: ['noida', 'नोएडा']),
+    // Madhya Pradesh (major cities & localities)
+    (canonical: 'Arera Colony, Bhopal', patterns: ['arera colony', 'अरेरा कॉलोनी']),
+    (canonical: 'Kolar Road, Bhopal', patterns: ['kolar road', 'कोलार रोड']),
+    (canonical: 'Hoshangabad Road, Bhopal', patterns: ['hoshangabad road', 'narmadapuram road', 'होशंगाबाद रोड']),
+    (canonical: 'Bhopal', patterns: ['bhopal', 'भोपाल']),
+    (canonical: 'Vijay Nagar, Indore', patterns: ['vijay nagar indore', 'vijay nagar', 'विजय नगर']),
+    (canonical: 'Super Corridor, Indore', patterns: ['super corridor', 'सुपर कॉरिडोर']),
+    (canonical: 'Palasia, Indore', patterns: ['palasia', 'पलासिया']),
+    (canonical: 'Rau, Indore', patterns: ['rau indore', 'राऊ']),
+    (canonical: 'Indore', patterns: ['indore', 'इंदौर']),
+    (canonical: 'Jabalpur', patterns: ['jabalpur', 'जबलपुर']),
+    (canonical: 'Gwalior', patterns: ['gwalior', 'ग्वालियर']),
+    (canonical: 'Ujjain', patterns: ['ujjain', 'उज्जैन']),
+    (canonical: 'Sagar', patterns: ['sagar', 'सागर']),
+    (canonical: 'Satna', patterns: ['satna', 'सतना']),
+    (canonical: 'Rewa', patterns: ['rewa', 'रीवा']),
+    (canonical: 'Ratlam', patterns: ['ratlam', 'रतलाम']),
+    (canonical: 'Dewas', patterns: ['dewas', 'देवास']),
+    // Other NCR
+    (canonical: 'Gurugram', patterns: ['gurugram', 'gurgaon', 'गुड़गांव', 'गुरुग्राम']),
+    (canonical: 'Faridabad', patterns: ['faridabad', 'फरीदाबाद']),
+    (canonical: 'Delhi', patterns: ['new delhi', 'delhi', 'दिल्ली']),
+  ];
+
+  static ExtractedLeadPayload extract(
+    String transcript, {
+    List<String> customLocalities = const [],
+  }) {
     final spotResult = KeywordSpotterService.instance.spotKeywords(transcript);
     final textLower = transcript.toLowerCase();
 
@@ -38,8 +95,8 @@ class EntityExtractor {
     // 3. Infer Sales Stage
     final stageId = _inferStage(textLower, spotResult);
 
-    // 4. Extract Location
-    final location = _extractLocation(transcript);
+    // 4. Extract Location (custom company localities first, then MP/UP & known cities, empty if none)
+    final location = _extractLocation(transcript, customLocalities: customLocalities);
 
     // 5. Extract Actionable & Follow-up date
     final followUp = _extractFollowUp(transcript);
@@ -148,17 +205,35 @@ class EntityExtractor {
     return 'new_lead';
   }
 
-  static String _extractLocation(String text) {
+  static String _extractLocation(
+    String text, {
+    List<String> customLocalities = const [],
+  }) {
     final lower = text.toLowerCase();
-    if (lower.contains('सेक्टर 137') || lower.contains('sector 137')) return 'Noida Sector 137';
-    if (lower.contains('सेक्टर 150') || lower.contains('sector 150')) return 'Noida Sector 150';
-    if (lower.contains('सेक्टर 62') || lower.contains('sector 62')) return 'Noida Sector 62';
-    if (lower.contains('ग्रेटर नोएडा वेस्ट') || lower.contains('noida extension')) return 'Greater Noida West';
-    if (lower.contains('ग्रेटर नोएडा') || lower.contains('greater noida')) return 'Greater Noida';
-    if (lower.contains('यमुना एक्सप्रेसवे') || lower.contains('yamuna expressway')) return 'Yamuna Expressway';
-    if (lower.contains('एक्सप्रेसवे') || lower.contains('expressway')) return 'Noida Expressway';
-    if (lower.contains('गुड़गांव') || lower.contains('gurugram')) return 'Gurugram';
-    return 'Noida';
+
+    // 1. Check company-configured custom localities first (longest match wins)
+    final sortedCustom = customLocalities
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    for (final loc in sortedCustom) {
+      if (lower.contains(loc.toLowerCase())) {
+        return loc;
+      }
+    }
+
+    // 2. Check built-in MP, UP & other known cities/localities
+    for (final entry in _defaultLocalities) {
+      for (final pattern in entry.patterns) {
+        if (lower.contains(pattern)) {
+          return entry.canonical;
+        }
+      }
+    }
+
+    // No default city: avoid mislabeling unknown localities
+    return '';
   }
 
   static ({String actionable, DateTime date}) _extractFollowUp(String text) {
@@ -197,10 +272,17 @@ class EntityExtractor {
   }
 
   static String _generateSummary(String raw, String unit, double budget, String location) {
-    final budgetStr = budget >= 10000000
-        ? '${(budget / 10000000).toStringAsFixed(2)} करोड़'
-        : '${(budget / 100000).toStringAsFixed(0)} लाख';
-
-    return 'क्लाइंट को $budgetStr तक में $location में $unit चाहिए। बातचीत के अनुसार फॉलो-अप और विजिट शेड्यूल की गई है।';
+    final parts = <String>[];
+    if (budget > 0) {
+      final budgetStr = budget >= 10000000
+          ? '${(budget / 10000000).toStringAsFixed(2)} करोड़'
+          : '${(budget / 100000).toStringAsFixed(0)} लाख';
+      parts.add('$budgetStr तक में');
+    }
+    if (location.trim().isNotEmpty) {
+      parts.add('${location.trim()} में');
+    }
+    final prefix = parts.isEmpty ? 'क्लाइंट को' : 'क्लाइंट को ${parts.join(' ')}';
+    return '$prefix $unit चाहिए। बातचीत के अनुसार फॉलो-अप और विजिट शेड्यूल की गई है।';
   }
 }

@@ -38,7 +38,7 @@ spring:
 
 app:
   bootstrap:
-    company-name: ${APP_BOOTSTRAP_COMPANY_NAME:Truecaller-for-Brokers}
+    company-name: ${APP_BOOTSTRAP_COMPANY_NAME:Broker CRM}
     admin-name: ${APP_BOOTSTRAP_ADMIN_NAME:System Admin}
     admin-phone: ${APP_BOOTSTRAP_ADMIN_PHONE:}
     admin-password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
@@ -56,6 +56,7 @@ app:
   ai:
     gemini-api-key: ${GEMINI_API_KEY:}
     gemini-model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
+    cloud-summary-enabled: ${APP_AI_CLOUD_SUMMARY_ENABLED:true}
 
 management:
   endpoints:

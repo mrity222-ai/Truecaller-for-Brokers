@@ -1,7 +1,7 @@
 @echo off
 title RealEstate Pro CRM - Web Admin Panel & Backend
 echo ======================================================================
-echo    Starting Truecaller-for-Brokers Web Admin Panel & Cloud Backend
+echo    Starting Broker CRM Web Admin Panel & Cloud Backend
 echo ======================================================================
 echo.
 

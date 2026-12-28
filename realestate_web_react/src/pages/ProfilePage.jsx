@@ -13,6 +13,7 @@ export default function ProfilePage() {
   const [reraNumber, setReraNumber] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [isCloudActive, setIsCloudActive] = useState(true);
+  const [cloudAiEnabled, setCloudAiEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -27,6 +28,14 @@ export default function ProfilePage() {
       setCompanyName(p.companyName || '');
       setReraNumber(p.reraRegistrationNumber || '');
       setIsCloudActive(!p.localOnlyMode);
+      if (p.role === 'ADMIN') {
+        try {
+          const ai = await apiRequest('/api/v1/admin/ai/settings');
+          if (typeof ai?.cloudSummaryEnabled === 'boolean') {
+            setCloudAiEnabled(ai.cloudSummaryEnabled);
+          }
+        } catch (_) {}
+      }
     } catch (err) {
       showToast(err.message || 'Failed to load profile', 'error');
     }
@@ -48,6 +57,25 @@ export default function ProfilePage() {
       showToast(checked ? 'Cloud Sync Active enabled' : 'Switched to Local-Only mode', 'success');
     } catch (err) {
       showToast(err.message, 'error');
+    }
+  }
+
+  async function handleCloudAiToggle(checked) {
+    setCloudAiEnabled(checked);
+    try {
+      await apiRequest('/api/v1/admin/ai/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ cloudSummaryEnabled: checked }),
+      });
+      showToast(
+        checked
+          ? 'Cloud AI call summary (Gemini) enabled'
+          : 'Cloud AI call summary turned OFF — audio will not be sent to Gemini',
+        'success'
+      );
+    } catch (err) {
+      setCloudAiEnabled(!checked);
+      showToast(err.message || 'Could not update AI setting', 'error');
     }
   }
 
@@ -169,6 +197,42 @@ export default function ProfilePage() {
             </label>
           </div>
         </div>
+
+        {/* Cloud AI Summary Control (Admin only) */}
+        {profile?.role === 'ADMIN' && (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">Cloud AI Call Summary (Gemini)</h3>
+                  <span
+                    className={`px-3 py-0.5 rounded-full text-xs font-bold border ${
+                      cloudAiEnabled
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    {cloudAiEnabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-1.5">
+                  When disabled, call audio and transcripts are never sent to Gemini. Obtain broker and client consent before keeping this enabled.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2.5 cursor-pointer bg-slate-50 px-4 py-2.5 rounded-xl border border-slate-200 shrink-0">
+                <input
+                  type="checkbox"
+                  checked={cloudAiEnabled}
+                  onChange={(e) => handleCloudAiToggle(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-900"
+                />
+                <span className="text-xs font-bold text-slate-800">
+                  {cloudAiEnabled ? 'Cloud AI ON' : 'Cloud AI OFF'}
+                </span>
+              </label>
+            </div>
+          </div>
+        )}
 
         {/* Profile & Security Form */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">

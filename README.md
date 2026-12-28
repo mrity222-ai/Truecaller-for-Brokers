@@ -1,6 +1,6 @@
-# Truecaller-for-Brokers
+# Broker CRM
 
-Multi-tenant Truecaller-for-Brokers platform with a Spring Boot 3.4.5 backend (Java 21 + PostgreSQL 16 + Flyway), React web panel (embedded into the backend JAR), and Flutter Android app.
+Multi-tenant Broker CRM platform with a Spring Boot 3.4.5 backend (Java 21 + PostgreSQL 16 + Flyway), React web panel (embedded into the backend JAR), and Flutter Android app.
 
 ## Repository Layout
 
@@ -80,3 +80,15 @@ Builds the React app, copies `dist/` into `realestate_backend_api/src/main/resou
    ```
 
 Release builds fail fast if no release signing config is provided (they never fall back to debug signing).
+
+## Security Notes
+
+- The login rate limiter (`LoginRateLimiter.java`) keeps client IP addresses strictly in memory for a 60-second sliding window and never writes them to logs or the database.
+- Cloud AI call summaries (Gemini) require broker consent in the mobile app and can be turned off server-wide (`APP_AI_CLOUD_SUMMARY_ENABLED=false`) or per company by an Admin in Profile settings.
+
+## Support & Upgrade Plan
+
+- **Current backend:** Spring Boot `3.4.5` (free OSS support ended **31 Dec 2025**; commercial support ends **31 Dec 2026**).
+- **Last 3.x release:** Spring Boot `3.5.16` (free OSS support ended **30 Jun 2026**; commercial support through **30 Jun 2032**).
+- **Recommended next step:** Plan a dedicated migration branch to **Spring Boot `4.x`** (active free OSS support line) with full PostgreSQL 16, Flyway, and API integration testing.
+- **Gemini model:** Default `gemini-3.5-flash-lite` (configurable via `GEMINI_MODEL`).

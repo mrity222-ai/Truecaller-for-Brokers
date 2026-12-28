@@ -40,7 +40,7 @@ export default function LoginPage() {
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
         <div className="bg-gradient-to-r from-blue-900 to-indigo-900 px-6 py-7 text-white text-center">
-          <h1 className="text-xl font-bold tracking-tight">Truecaller-for-Brokers</h1>
+          <h1 className="text-xl font-bold tracking-tight">Broker CRM</h1>
         </div>
 
         <div className="p-6 sm:p-8 space-y-5">
