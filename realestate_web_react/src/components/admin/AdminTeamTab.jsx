@@ -7,7 +7,7 @@ export default function AdminTeamTab({ brokers, onRefresh, showToast }) {
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [role, setRole] = useState('BROKER');
-  const [pinOrPassword, setPinOrPassword] = useState('1234');
+  const [pinOrPassword, setPinOrPassword] = useState('');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -34,7 +34,7 @@ export default function AdminTeamTab({ brokers, onRefresh, showToast }) {
       setFullName('');
       setPhoneNumber('');
       setRole('BROKER');
-      setPinOrPassword('1234');
+      setPinOrPassword('');
       showToast('Broker created successfully', 'success');
       await onRefresh();
     } catch (err) {
@@ -58,7 +58,7 @@ export default function AdminTeamTab({ brokers, onRefresh, showToast }) {
   }
 
   async function resetPin(id, name) {
-    const newPin = window.prompt(`Enter new Login PIN / Password for ${name}:`, '1234');
+    const newPin = window.prompt(`Enter new Login PIN / Password for ${name}:`, '');
     if (!newPin || !newPin.trim()) return;
     try {
       await apiRequest(`/api/v1/admin/brokers/${id}/status`, {
