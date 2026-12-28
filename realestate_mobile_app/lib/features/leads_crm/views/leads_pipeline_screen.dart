@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/models/lead_entity.dart';
 import '../../../core/theme/app_theme.dart';
@@ -50,6 +51,27 @@ class _LeadsPipelineScreenState extends State<LeadsPipelineScreen> {
           .toList();
     }
     return leads;
+  }
+
+  void _openAddNote(LeadEntity lead) {
+    AppDatabase.instance.markLeadCallsSeen(lead.id);
+    PostCallReviewDialog.show(
+      context,
+      phoneNumber: lead.phoneNumber,
+      initialName: lead.name,
+      suggestedSummary: '',
+      suggestedActionable: '',
+      onSaved: () => setState(() {}),
+    );
+  }
+
+  void _openEditLead(LeadEntity lead) {
+    AppDatabase.instance.markLeadCallsSeen(lead.id);
+    AddEditLeadDialog.show(
+      context,
+      lead: lead,
+      onSaved: () => setState(() {}),
+    );
   }
 
   String _formatBudget(double budget) {
@@ -272,97 +294,170 @@ class _LeadsPipelineScreenState extends State<LeadsPipelineScreen> {
     final shortStage = _shortStageLabel(lead.currentStageId, stage?.stageName ?? 'Lead');
     final isClosed = lead.currentStageId == 'deal_closed';
     final statusColor = isClosed ? AppTheme.successGreen : AppTheme.indigoBottom;
+    final unreadCalls = (lead.customFieldsData['unreadCallCount'] as num?)?.toInt() ?? 0;
+    final totalCalls = (lead.customFieldsData['totalCallCount'] as num?)?.toInt() ?? 0;
 
-    final subtitleLine = lead.daysSinceContact == 0
+    final baseSubtitle = lead.daysSinceContact == 0
         ? 'Updated today'
         : 'No contact for ${lead.daysSinceContact} days';
+    final subtitleLine = totalCalls > 1 ? '$baseSubtitle · $totalCalls calls' : baseSubtitle;
 
     final locText = lead.preferredLocation.trim().isNotEmpty && lead.preferredLocation != 'Not Specified'
         ? ', ${lead.preferredLocation}'
         : '';
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(18),
-      decoration: AppTheme.cardDecoration(radius: 22),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  lead.name,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.textPrimary,
+    final followUpDate = AppDatabase.instance.getNextFollowUpDate(lead);
+    final followUpPriority = AppDatabase.instance.getFollowUpPriority(followUpDate);
+    String? followUpLabel;
+    Color followUpBg = const Color(0xFFEAEBFA);
+    Color followUpFg = AppTheme.indigoBottom;
+    if (followUpDate != null) {
+      final dateStr = DateFormat('dd MMM').format(followUpDate);
+      if (followUpPriority == 0) {
+        followUpLabel = 'Overdue · $dateStr';
+        followUpBg = const Color(0xFFFEE2E2);
+        followUpFg = AppTheme.dangerRed;
+      } else if (followUpPriority == 1) {
+        followUpLabel = 'Today';
+        followUpBg = const Color(0xFFFEF3C7);
+        followUpFg = const Color(0xFFB45309);
+      } else {
+        followUpLabel = 'Follow-up · $dateStr';
+      }
+    }
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _openEditLead(lead),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.all(18),
+        decoration: AppTheme.cardDecoration(radius: 22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    lead.name,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.textPrimary,
+                    ),
                   ),
                 ),
-              ),
-              Text(
-                shortStage,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: statusColor,
+                if (unreadCalls > 0) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF25D366),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '$unreadCalls',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => AppDatabase.instance.markLeadCallsSeen(lead.id),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE8FBF0),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF25D366)),
+                      ),
+                      child: const Text(
+                        'OK',
+                        style: TextStyle(
+                          color: Color(0xFF128C4A),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Text(
+                  shortStage,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: statusColor,
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '${_formatBudget(lead.budgetInr)} · ${lead.inventoryType}$locText',
-            style: const TextStyle(
-              fontSize: 14.5,
-              fontWeight: FontWeight.w600,
-              color: AppTheme.textPrimary,
+              ],
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            subtitleLine,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: lead.isCold ? FontWeight.w600 : FontWeight.w400,
-              color: lead.isCold ? AppTheme.dangerRed : AppTheme.textSecondary,
+            const SizedBox(height: 6),
+            Text(
+              '${_formatBudget(lead.budgetInr)} · ${lead.inventoryType}$locText',
+              style: const TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textPrimary,
+              ),
             ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: AppTheme.secondaryButton(
-                  label: 'Add note',
-                  onPressed: () {
-                    PostCallReviewDialog.show(
-                      context,
-                      phoneNumber: lead.phoneNumber,
-                      initialName: lead.name,
-                      suggestedSummary: '',
-                      suggestedActionable: '',
-                      onSaved: () => setState(() {}),
-                    );
-                  },
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    subtitleLine,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: lead.isCold ? FontWeight.w600 : FontWeight.w400,
+                      color: lead.isCold ? AppTheme.dangerRed : AppTheme.textSecondary,
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: AppTheme.primaryButton(
-                  label: 'Edit',
-                  onPressed: () {
-                    AddEditLeadDialog.show(
-                      context,
-                      lead: lead,
-                      onSaved: () => setState(() {}),
-                    );
-                  },
+                if (followUpLabel != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: followUpBg,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      followUpLabel,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: followUpFg,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: AppTheme.secondaryButton(
+                    label: 'Add note',
+                    onPressed: () => _openAddNote(lead),
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ],
+                const SizedBox(width: 10),
+                Expanded(
+                  child: AppTheme.primaryButton(
+                    label: 'Edit',
+                    onPressed: () => _openEditLead(lead),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

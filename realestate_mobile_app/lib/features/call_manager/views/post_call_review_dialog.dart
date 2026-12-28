@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -100,6 +101,33 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
       _locationController.text = existing.preferredLocation == 'Not Specified' ? '' : existing.preferredLocation;
       _selectedInventoryType = existing.inventoryType;
       _pastLogs = AppDatabase.instance.getLogsForLead(existing.id);
+
+      // Preserve & pre-fill saved summary, next action, and follow-up date when reopening
+      final savedFollowUp = AppDatabase.instance.getNextFollowUpDate(existing);
+      if (savedFollowUp != null) {
+        _selectedFollowUpDate = savedFollowUp;
+      }
+      if (_summaryController.text.trim().isEmpty && _pastLogs.isNotEmpty) {
+        final latestSummary = _pastLogs.first.hindiSummary.trim();
+        if (latestSummary.isNotEmpty) _summaryController.text = latestSummary;
+      }
+      if (_actionController.text.trim().isEmpty && _pastLogs.isNotEmpty) {
+        final latestAction = _pastLogs.first.actionItem.trim();
+        if (latestAction.isNotEmpty) _actionController.text = latestAction;
+      }
+      final savedRecPath = existing.customFieldsData['lastRecordingPath']?.toString().trim() ?? '';
+      if (savedRecPath.isNotEmpty) {
+        final recFile = File(savedRecPath);
+        if (recFile.existsSync()) {
+          _detectedRecording = {
+            'found': true,
+            'path': savedRecPath,
+            'displayName': recFile.uri.pathSegments.last,
+            'durationMs': 0,
+            'isSaved': true,
+          };
+        }
+      }
     }
 
     _textSub = SpeechRecognitionService.instance.textStream.listen((text) {
@@ -200,12 +228,35 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
     final sinceMs = DateTime.now().subtract(const Duration(minutes: 15)).millisecondsSinceEpoch;
     final res = await CallOverlayBridge.findLatestCallRecording(sinceEpochMs: sinceMs);
     if (!mounted) return;
-    final found = res['found'] == true ? res : null;
+    Map<String, dynamic>? found = res['found'] == true ? res : null;
+    bool usedSavedFallback = false;
+
+    if (found == null) {
+      final existing = AppDatabase.instance.getLeadByPhone(widget.phoneNumber);
+      final savedPath = existing?.customFieldsData['lastRecordingPath']?.toString().trim() ?? '';
+      if (savedPath.isNotEmpty) {
+        final f = File(savedPath);
+        if (await f.exists()) {
+          found = {
+            'found': true,
+            'path': savedPath,
+            'displayName': f.uri.pathSegments.last,
+            'durationMs': 0,
+            'isSaved': true,
+          };
+          usedSavedFallback = true;
+        }
+      }
+    }
+
+    if (!mounted) return;
     setState(() {
-      _recordingPermRequired = res['permissionRequired'] == true;
+      _recordingPermRequired = res['permissionRequired'] == true && found == null;
       _detectedRecording = found;
     });
+
     if (found != null &&
+        !usedSavedFallback &&
         !_autoAiTriggered &&
         !_isAiSummarizing &&
         AuthService.instance.isLoggedIn &&
@@ -576,7 +627,9 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '${_detectedRecording!['displayName']} (${_formatDurationMs(_detectedRecording!['durationMs'])})',
+                        _detectedRecording!['isSaved'] == true
+                            ? '${_detectedRecording!['displayName']} (Saved)'
+                            : '${_detectedRecording!['displayName']} (${_formatDurationMs(_detectedRecording!['durationMs'])})',
                         style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.green.shade900),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

@@ -1,6 +1,7 @@
 package com.realestate.backend.modules.stories;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -10,17 +11,20 @@ import java.util.UUID;
 
 @RestController
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 public class StoryController {
 
     private final StoryService storyService;
+
+    @Value("${app.story.base-url:http://localhost:8080/s/}")
+    private String storyBaseUrl;
 
     @PostMapping("/api/v1/stories/generate")
     public ResponseEntity<Map<String, String>> generateStoryLink(
             @RequestParam UUID unitId,
             @RequestParam UUID brokerId) {
         String shortCode = storyService.generateStoryLink(unitId, brokerId);
-        String fullUrl = "http://localhost:8080/s/" + shortCode;
+        String normalizedBase = storyBaseUrl.endsWith("/") ? storyBaseUrl : storyBaseUrl + "/";
+        String fullUrl = normalizedBase + shortCode;
 
         return ResponseEntity.ok(Map.of(
                 "shortCode", shortCode,

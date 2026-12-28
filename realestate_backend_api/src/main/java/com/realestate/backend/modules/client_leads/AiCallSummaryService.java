@@ -31,7 +31,7 @@ public class AiCallSummaryService {
     @Value("${app.ai.gemini-api-key:}")
     private String geminiApiKey;
 
-    @Value("${app.ai.gemini-model:gemini-2.0-flash}")
+    @Value("${app.ai.gemini-model:gemini-3.5-flash-lite}")
     private String geminiModel;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -156,7 +156,7 @@ public class AiCallSummaryService {
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
                 .build();
 
-        HttpResponse<String> response = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = sendGeminiWithRetry(httpReq, "Gemini audio");
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new IllegalStateException("Gemini audio HTTP " + response.statusCode());
         }
@@ -227,7 +227,7 @@ public class AiCallSummaryService {
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
                 .build();
 
-        HttpResponse<String> response = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = sendGeminiWithRetry(httpReq, "Gemini");
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new IllegalStateException("Gemini HTTP " + response.statusCode());
         }
@@ -246,6 +246,21 @@ public class AiCallSummaryService {
             rawText = rawText.replaceAll("^```(?:json)?\\s*", "").replaceAll("\\s*```$", "").trim();
         }
         return objectMapper.readValue(rawText, new TypeReference<>() {});
+    }
+
+    private HttpResponse<String> sendGeminiWithRetry(HttpRequest httpReq, String label) throws Exception {
+        long[] backoffsMs = {400L, 1000L};
+        HttpResponse<String> response = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
+        for (int attempt = 0; attempt < backoffsMs.length; attempt++) {
+            int status = response.statusCode();
+            if (status != 429 && status != 503) {
+                return response;
+            }
+            log.warn("{} returned transient HTTP {}, retrying ({}/{})", label, status, attempt + 1, backoffsMs.length);
+            Thread.sleep(backoffsMs[attempt]);
+            response = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
+        }
+        return response;
     }
 
     private Map<String, Object> buildFallbackSummary(String transcript, AiCallSummaryRequest req) {

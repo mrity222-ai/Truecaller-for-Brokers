@@ -1,5 +1,7 @@
 package com.realestate.backend.modules.client_leads;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.realestate.backend.modules.analytics.AdminManagementService;
 import com.realestate.backend.modules.orders.BookingOrderSyncService;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +20,45 @@ public class BrokerPortalController {
     private final LeadInteractionRepository leadInteractionRepository;
     private final AdminManagementService adminManagementService;
     private final BookingOrderSyncService bookingOrderSyncService;
+    private final ObjectMapper objectMapper;
+
+    private String tail10(String phone) {
+        if (phone == null) return "";
+        String digits = phone.replaceAll("\\D", "");
+        if (digits.length() > 10) {
+            return digits.substring(digits.length() - 10);
+        }
+        return digits;
+    }
+
+    private Optional<LeadEntity> findExistingLeadByPhone(UUID companyId, String phone) {
+        String target = tail10(phone);
+        if (target.isEmpty()) return Optional.empty();
+        return leadRepository.findByCompanyId(companyId).stream()
+                .filter(l -> target.equals(tail10(l.getClientPhone())))
+                .max(Comparator.comparing(
+                        l -> l.getUpdatedAt() != null ? l.getUpdatedAt() : LocalDateTime.MIN
+                ));
+    }
+
+    private String mergeCustomJson(String existingJson, String incomingJson) {
+        Map<String, Object> merged = new LinkedHashMap<>();
+        try {
+            if (existingJson != null && !existingJson.isBlank()) {
+                merged.putAll(objectMapper.readValue(existingJson, new TypeReference<Map<String, Object>>() {}));
+            }
+        } catch (Exception ignored) {}
+        try {
+            if (incomingJson != null && !incomingJson.isBlank()) {
+                merged.putAll(objectMapper.readValue(incomingJson, new TypeReference<Map<String, Object>>() {}));
+            }
+        } catch (Exception ignored) {}
+        try {
+            return objectMapper.writeValueAsString(merged);
+        } catch (Exception e) {
+            return incomingJson != null && !incomingJson.isBlank() ? incomingJson : "{}";
+        }
+    }
 
     private UUID resolveCompanyId(String authCompanyId) {
         return adminManagementService.resolveCompanyId(authCompanyId);
@@ -94,26 +135,53 @@ public class BrokerPortalController {
         String customJson = body.get("customStageDataJson") != null ? String.valueOf(body.get("customStageDataJson")) : "{}";
         String initialNote = body.get("notes") != null ? String.valueOf(body.get("notes")).trim() : "";
 
-        LeadEntity lead = LeadEntity.builder()
-                .id(UUID.randomUUID())
-                .companyId(cid)
-                .brokerId(bid)
-                .clientName(clientName)
-                .clientPhone(clientPhone)
-                .currentStageId(stageId)
-                .budgetInr(budgetInr)
-                .preferredLocation(location)
-                .inventoryType(invType)
-                .customStageDataJson(customJson)
-                .syncVersion(1)
-                .lastContactedAt(now)
-                .createdAt(now)
-                .updatedAt(now)
-                .build();
+        Optional<LeadEntity> existingOpt = findExistingLeadByPhone(cid, clientPhone);
+        LeadEntity saved;
+        if (existingOpt.isPresent()) {
+            LeadEntity existing = existingOpt.get();
+            if (!clientName.isEmpty() && !clientName.startsWith("Caller (")
+                    && (existing.getClientName() == null || existing.getClientName().isBlank() || existing.getClientName().startsWith("Caller ("))) {
+                existing.setClientName(clientName);
+            }
+            if (budgetInr > 0) {
+                existing.setBudgetInr(budgetInr);
+            }
+            if (!location.isEmpty() && !"Not Specified".equalsIgnoreCase(location)) {
+                existing.setPreferredLocation(location);
+            }
+            if (!invType.isEmpty() && (existing.getInventoryType() == null || existing.getInventoryType().isBlank())) {
+                existing.setInventoryType(invType);
+            }
+            if (!stageId.isEmpty() && !"new_lead".equalsIgnoreCase(stageId)) {
+                existing.setCurrentStageId(stageId);
+            }
+            existing.setCustomStageDataJson(mergeCustomJson(existing.getCustomStageDataJson(), customJson));
+            existing.setLastContactedAt(now);
+            existing.setUpdatedAt(now);
+            existing.setSyncVersion((existing.getSyncVersion() != null ? existing.getSyncVersion() : 1) + 1);
+            saved = leadRepository.save(existing);
+        } else {
+            LeadEntity lead = LeadEntity.builder()
+                    .id(UUID.randomUUID())
+                    .companyId(cid)
+                    .brokerId(bid)
+                    .clientName(clientName)
+                    .clientPhone(clientPhone)
+                    .currentStageId(stageId)
+                    .budgetInr(budgetInr)
+                    .preferredLocation(location)
+                    .inventoryType(invType)
+                    .customStageDataJson(customJson)
+                    .syncVersion(1)
+                    .lastContactedAt(now)
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build();
+            saved = leadRepository.save(lead);
+        }
 
-        LeadEntity saved = leadRepository.save(lead);
         bookingOrderSyncService.ensureOrderForWonLead(saved);
-        List<LeadInteraction> interactions = new ArrayList<>();
+        List<LeadInteraction> interactions = new ArrayList<>(leadInteractionRepository.findByLeadId(saved.getId()));
         if (!initialNote.isEmpty()) {
             LeadInteraction entry = LeadInteraction.builder()
                     .id(UUID.randomUUID())

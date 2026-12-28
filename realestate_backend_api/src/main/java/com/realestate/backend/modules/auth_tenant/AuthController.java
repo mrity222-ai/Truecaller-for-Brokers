@@ -1,8 +1,10 @@
 package com.realestate.backend.modules.auth_tenant;
 
 import com.realestate.backend.common.security.JwtTokenService;
+import com.realestate.backend.common.security.LoginRateLimiter;
 import com.realestate.backend.common.security.PasswordHashService;
 import com.realestate.backend.modules.auth_tenant.dto.LoginRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -20,11 +22,18 @@ public class AuthController {
     private final BrokerUserRepository brokerUserRepository;
     private final PasswordHashService passwordHashService;
     private final JwtTokenService jwtTokenService;
+    private final LoginRateLimiter loginRateLimiter;
 
     @PostMapping("/login")
-    public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request) {
+    public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
         String phone = request.getPhoneNumber().trim();
         String password = request.getPassword().trim();
+        String clientIp = extractClientIp(httpRequest);
+
+        if (!loginRateLimiter.allowAttempt(clientIp, phone)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .body(Map.of("error", "Too many login attempts. Please wait a minute and try again."));
+        }
 
         Optional<BrokerUser> userOpt = brokerUserRepository.findByPhoneNumber(phone);
         if (userOpt.isEmpty() && !phone.startsWith("+91")) {
@@ -47,6 +56,7 @@ public class AuthController {
                     .body(Map.of("error", "Invalid phone number or password"));
         }
 
+        loginRateLimiter.resetPhone(clientIp, phone);
         String token = jwtTokenService.generateToken(user.getId(), user.getRole(), user.getCompany().getId());
 
         return ResponseEntity.ok(Map.of(
@@ -58,5 +68,13 @@ public class AuthController {
                 "companyId", user.getCompany().getId(),
                 "companyName", user.getCompany().getCompanyName()
         ));
+    }
+
+    private String extractClientIp(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            return forwarded.split(",")[0].trim();
+        }
+        return request.getRemoteAddr();
     }
 }

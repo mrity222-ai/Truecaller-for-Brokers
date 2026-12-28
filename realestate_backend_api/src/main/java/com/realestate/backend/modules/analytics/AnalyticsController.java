@@ -10,23 +10,28 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/analytics")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 public class AnalyticsController {
 
     private final AnalyticsService analyticsService;
 
     @GetMapping("/company/macro")
-    public ResponseEntity<CompanyMacroMetricsDto> getCompanyMacroMetrics(@RequestParam UUID companyId) {
-        return ResponseEntity.ok(analyticsService.getCompanyMacroMetrics(companyId));
+    public ResponseEntity<CompanyMacroMetricsDto> getCompanyMacroMetrics(
+            @RequestAttribute("authCompanyId") String authCompanyId,
+            @RequestParam(required = false) UUID companyId) {
+        return ResponseEntity.ok(analyticsService.getCompanyMacroMetrics(UUID.fromString(authCompanyId.trim())));
     }
 
     @GetMapping("/company/spatial")
-    public ResponseEntity<List<SpatialLocalityDto>> getSpatialLocalityHeatmap(@RequestParam UUID companyId) {
-        return ResponseEntity.ok(analyticsService.getSpatialLocalityHeatmap(companyId));
+    public ResponseEntity<List<SpatialLocalityDto>> getSpatialLocalityHeatmap(
+            @RequestAttribute("authCompanyId") String authCompanyId,
+            @RequestParam(required = false) UUID companyId) {
+        return ResponseEntity.ok(analyticsService.getSpatialLocalityHeatmap(UUID.fromString(authCompanyId.trim())));
     }
 
     @GetMapping("/brokers/performance")
-    public ResponseEntity<List<BrokerPerformanceDto>> getBrokersPerformance(@RequestParam UUID companyId) {
-        return ResponseEntity.ok(analyticsService.getBrokersPerformance(companyId));
+    public ResponseEntity<List<BrokerPerformanceDto>> getBrokersPerformance(
+            @RequestAttribute("authCompanyId") String authCompanyId,
+            @RequestParam(required = false) UUID companyId) {
+        return ResponseEntity.ok(analyticsService.getBrokersPerformance(UUID.fromString(authCompanyId.trim())));
     }
 }

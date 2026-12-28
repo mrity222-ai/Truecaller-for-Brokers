@@ -1,5 +1,7 @@
 package com.realestate.backend;
 
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.CommandLineRunner;
@@ -13,6 +15,7 @@ import com.realestate.backend.modules.auth_tenant.BrokerUserRepository;
 import java.time.LocalDateTime;
 
 @SpringBootApplication
+@Slf4j
 public class RealEstateApplication {
 
     public static void main(String[] args) {
@@ -23,29 +26,42 @@ public class RealEstateApplication {
     CommandLineRunner seedRootAdmin(
             CompanyRepository companyRepo,
             BrokerUserRepository brokerRepo,
-            PasswordHashService passwordHashService
+            PasswordHashService passwordHashService,
+            @Value("${app.bootstrap.company-name:RealEstate Pro Agency}") String companyName,
+            @Value("${app.bootstrap.admin-name:System Admin}") String adminName,
+            @Value("${app.bootstrap.admin-phone:}") String adminPhone,
+            @Value("${app.bootstrap.admin-password:}") String adminPassword
     ) {
         return args -> {
+            Company company;
             if (companyRepo.count() == 0) {
-                Company company = Company.builder()
-                        .companyName("RealEstate Pro Agency")
+                company = Company.builder()
+                        .companyName(companyName.isBlank() ? "RealEstate Pro Agency" : companyName.trim())
                         .reraRegistrationNumber("RERA-PENDING")
                         .createdAt(LocalDateTime.now())
                         .build();
-                companyRepo.save(company);
+                company = companyRepo.save(company);
+            } else {
+                company = companyRepo.findAll().get(0);
+            }
 
-                // Clean Root Admin bootstrap account with PBKDF2-hashed password
+            if (brokerRepo.count() == 0) {
+                if (adminPhone == null || adminPhone.isBlank() || adminPassword == null || adminPassword.isBlank()) {
+                    log.warn("No bootstrap admin created: APP_BOOTSTRAP_ADMIN_PHONE and APP_BOOTSTRAP_ADMIN_PASSWORD are not set.");
+                    return;
+                }
                 BrokerUser rootAdmin = BrokerUser.builder()
                         .company(company)
-                        .fullName("System Admin")
-                        .phoneNumber("9999999999")
+                        .fullName(adminName.isBlank() ? "System Admin" : adminName.trim())
+                        .phoneNumber(adminPhone.trim())
                         .role("ADMIN")
-                        .pinOrPassword(passwordHashService.hash("admin123"))
+                        .pinOrPassword(passwordHashService.hash(adminPassword.trim()))
                         .active(true)
                         .localOnlyMode(false)
                         .createdAt(LocalDateTime.now())
                         .build();
                 brokerRepo.save(rootAdmin);
+                log.info("Bootstrap ADMIN account created for configured phone number.");
             }
         };
     }

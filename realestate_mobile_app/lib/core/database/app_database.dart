@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
@@ -34,7 +35,10 @@ class AppDatabase {
   final List<InteractionLogEntity> _logsList = [];
   final List<InventoryEntity> _inventoryList = [];
   final List<String> _propertyTypes = List<String>.from(defaultPropertyTypes);
+  final Map<String, Future<void>> _phoneLocks = {};
+  final Set<String> _pendingSyncPhones = {};
   final ValueNotifier<int> dataVersionNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<String> followUpFilterNotifier = ValueNotifier<String>('none');
 
   void _notifyDataChanged() {
     dataVersionNotifier.value = dataVersionNotifier.value + 1;
@@ -215,12 +219,30 @@ class AppDatabase {
   Future<bool> syncLeadsFromServer() async {
     if (!AuthService.instance.isLoggedIn) return false;
     try {
+      // Wait for any in-flight local save/patch/interaction sync so we never overwrite fresh summaries
+      if (_phoneLocks.isNotEmpty) {
+        await Future.wait(_phoneLocks.values.toList());
+      }
       final res = await ApiClient.instance.get('/api/v1/broker/leads');
       if (res.data is! List) return false;
 
       final List<dynamic> list = res.data as List<dynamic>;
       final Map<String, LeadEntity> nextLeads = {};
+      final Map<String, String> phoneTailToLeadId = {};
+      final Map<String, String> idRemap = {};
       final List<InteractionLogEntity> nextLogs = [];
+
+      // Index current local leads by tail10 so we preserve recordings & newer unsynced updates
+      final Map<String, LeadEntity> localByTail = {};
+      for (final local in _leadsMap.values) {
+        final t = _tail10(local.phoneNumber);
+        if (t.isNotEmpty) {
+          final prev = localByTail[t];
+          if (prev == null || local.updatedAt.isAfter(prev.updatedAt)) {
+            localByTail[t] = local;
+          }
+        }
+      }
 
       for (final raw in list) {
         if (raw is! Map) continue;
@@ -240,39 +262,133 @@ class AppDatabase {
         final updatedAt = DateTime.tryParse(map['updatedAt']?.toString() ?? '') ?? createdAt;
         final lastContacted = DateTime.tryParse(map['lastContactedAt']?.toString() ?? '') ?? updatedAt;
 
-        nextLeads[id] = LeadEntity(
-          id: id,
-          name: map['clientName']?.toString() ?? 'Client',
-          phoneNumber: map['clientPhone']?.toString() ?? '',
-          currentStageId: map['currentStageId']?.toString() ?? 'new_lead',
-          budgetInr: (map['budgetInr'] as num?)?.toDouble() ?? 0.0,
-          preferredLocation: map['preferredLocation']?.toString() ?? '',
-          inventoryType: map['inventoryType']?.toString() ?? '3BHK',
-          customFieldsData: customData,
-          isSynced: true,
-          lastContactedAt: lastContacted,
-          createdAt: createdAt,
-          updatedAt: updatedAt,
-        );
+        final rawPhone = map['clientPhone']?.toString() ?? '';
+        final tail = _tail10(rawPhone);
+        final localMatch = tail.isNotEmpty ? localByTail[tail] : null;
+        if (localMatch != null) {
+          final localRec = localMatch.customFieldsData['lastRecordingPath']?.toString() ?? '';
+          final serverRec = customData['lastRecordingPath']?.toString() ?? '';
+          if (localRec.isNotEmpty && serverRec.isEmpty) {
+            customData['lastRecordingPath'] = localRec;
+          }
+          final localFollow = localMatch.customFieldsData['nextFollowUpDate']?.toString() ?? '';
+          final serverFollow = customData['nextFollowUpDate']?.toString() ?? '';
+          if (localFollow.isNotEmpty && serverFollow.isEmpty) {
+            customData['nextFollowUpDate'] = localFollow;
+          }
+        }
+
+        final keepLocal = localMatch != null &&
+            (_pendingSyncPhones.contains(tail) ||
+                !localMatch.isSynced ||
+                localMatch.updatedAt.isAfter(updatedAt));
+
+        final incoming = keepLocal
+            ? localMatch.copyWith(isSynced: localMatch.isSynced)
+            : LeadEntity(
+                id: id,
+                name: map['clientName']?.toString() ?? 'Client',
+                phoneNumber: rawPhone,
+                currentStageId: map['currentStageId']?.toString() ?? 'new_lead',
+                budgetInr: (map['budgetInr'] as num?)?.toDouble() ?? 0.0,
+                preferredLocation: map['preferredLocation']?.toString() ?? '',
+                inventoryType: map['inventoryType']?.toString() ?? '3BHK',
+                customFieldsData: customData,
+                isSynced: true,
+                lastContactedAt: lastContacted,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+              );
+
+        final effectiveId = incoming.id;
+        String targetId = effectiveId;
+        if (tail.isNotEmpty && phoneTailToLeadId.containsKey(tail)) {
+          final existingId = phoneTailToLeadId[tail]!;
+          final existingLead = nextLeads[existingId]!;
+          if (incoming.updatedAt.isAfter(existingLead.updatedAt)) {
+            nextLeads.remove(existingId);
+            nextLeads[effectiveId] = incoming;
+            phoneTailToLeadId[tail] = effectiveId;
+            idRemap[existingId] = effectiveId;
+            targetId = effectiveId;
+          } else {
+            idRemap[effectiveId] = existingId;
+            targetId = existingId;
+          }
+        } else {
+          nextLeads[effectiveId] = incoming;
+          if (tail.isNotEmpty) phoneTailToLeadId[tail] = effectiveId;
+        }
+
+        final localLogsById = <String, String?>{};
+        for (final prevLog in _logsList) {
+          if (prevLog.audioRecordingPath != null && prevLog.audioRecordingPath!.isNotEmpty) {
+            localLogsById[prevLog.id] = prevLog.audioRecordingPath;
+          }
+        }
 
         final rawInteractions = map['interactions'];
         if (rawInteractions is List) {
           for (final rawInt in rawInteractions) {
             if (rawInt is! Map) continue;
             final iMap = Map<String, dynamic>.from(rawInt);
+            final intId = iMap['id']?.toString() ?? const Uuid().v4();
             nextLogs.add(InteractionLogEntity(
-              id: iMap['id']?.toString() ?? const Uuid().v4(),
-              leadId: id,
-              phoneNumber: iMap['clientPhone']?.toString() ?? (map['clientPhone']?.toString() ?? ''),
+              id: intId,
+              leadId: targetId,
+              phoneNumber: iMap['clientPhone']?.toString() ?? rawPhone,
               durationSeconds: (iMap['durationSeconds'] as num?)?.toInt() ?? 0,
               hindiSummary: iMap['hindiSummary']?.toString() ?? '',
               actionItem: iMap['actionItem']?.toString() ?? '',
               followUpDate: DateTime.tryParse(iMap['followUpDate']?.toString() ?? ''),
+              audioRecordingPath: localLogsById[intId] ?? incoming.customFieldsData['lastRecordingPath']?.toString(),
               createdAt: DateTime.tryParse(iMap['createdAt']?.toString() ?? '') ?? DateTime.now(),
             ));
           }
         }
+        if (keepLocal) {
+          for (final prevLog in _logsList) {
+            if (prevLog.leadId == localMatch.id &&
+                !nextLogs.any((nl) => nl.id == prevLog.id || (nl.hindiSummary == prevLog.hindiSummary && nl.createdAt.difference(prevLog.createdAt).inSeconds.abs() < 5))) {
+              nextLogs.insert(0, prevLog);
+            }
+          }
+        }
       }
+
+      // Preserve any brand-new local unsynced leads that aren't on the server yet
+      for (final local in _leadsMap.values) {
+        final tail = _tail10(local.phoneNumber);
+        if (tail.isNotEmpty && !phoneTailToLeadId.containsKey(tail) && (!local.isSynced || _pendingSyncPhones.contains(tail))) {
+          nextLeads[local.id] = local;
+          phoneTailToLeadId[tail] = local.id;
+          for (final prevLog in _logsList.where((l) => l.leadId == local.id)) {
+            nextLogs.insert(0, prevLog);
+          }
+        }
+      }
+
+      if (idRemap.isNotEmpty) {
+        for (int i = 0; i < nextLogs.length; i++) {
+          final mapped = idRemap[nextLogs[i].leadId];
+          if (mapped != null) {
+            final l = nextLogs[i];
+            nextLogs[i] = InteractionLogEntity(
+              id: l.id,
+              leadId: mapped,
+              phoneNumber: l.phoneNumber,
+              durationSeconds: l.durationSeconds,
+              hindiSummary: l.hindiSummary,
+              actionItem: l.actionItem,
+              followUpDate: l.followUpDate,
+              audioRecordingPath: l.audioRecordingPath,
+              createdAt: l.createdAt,
+            );
+          }
+        }
+      }
+
+      nextLogs.sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
       _leadsMap
         ..clear()
@@ -294,53 +410,60 @@ class AppDatabase {
     final existing = _leadsMap[lead.id];
     _leadsMap[lead.id] = lead;
     await _saveToLocalStorage();
-    await _syncNativeCallerCache();
     _notifyDataChanged();
 
-    if (!AuthService.instance.isLoggedIn) return;
-    try {
-      final body = {
-        'clientName': lead.name,
-        'clientPhone': lead.phoneNumber,
-        'currentStageId': lead.currentStageId,
-        'budgetInr': lead.budgetInr,
-        'preferredLocation': lead.preferredLocation,
-        'inventoryType': lead.inventoryType,
-        'customStageDataJson': jsonEncode(lead.customFieldsData),
-      };
-
-      if (existing != null && existing.isSynced) {
-        await ApiClient.instance.patch('/api/v1/broker/leads/${lead.id}', data: body);
-        _leadsMap[lead.id] = lead.copyWith(isSynced: true);
-      } else {
-        final res = await ApiClient.instance.post('/api/v1/broker/leads', data: body);
-        if (res.data is Map && res.data['id'] != null) {
-          final serverId = res.data['id'].toString();
-          if (serverId != lead.id) {
-            _leadsMap.remove(lead.id);
-          }
-          _leadsMap[serverId] = LeadEntity(
-            id: serverId,
-            name: lead.name,
-            phoneNumber: lead.phoneNumber,
-            currentStageId: lead.currentStageId,
-            budgetInr: lead.budgetInr,
-            preferredLocation: lead.preferredLocation,
-            inventoryType: lead.inventoryType,
-            customFieldsData: lead.customFieldsData,
-            isSynced: true,
-            lastContactedAt: lead.lastContactedAt,
-            createdAt: lead.createdAt,
-            updatedAt: DateTime.now(),
-          );
-        }
-      }
-      await _saveToLocalStorage();
+    final lockKey = _tail10(lead.phoneNumber);
+    unawaited(_queuePhoneWork(lockKey, () async {
       await _syncNativeCallerCache();
-      _notifyDataChanged();
-    } catch (e) {
-      debugPrint('Lead sync error (saved locally): $e');
-    }
+      if (!AuthService.instance.isLoggedIn) return;
+      try {
+        final body = {
+          'clientName': lead.name,
+          'clientPhone': lead.phoneNumber,
+          'currentStageId': lead.currentStageId,
+          'budgetInr': lead.budgetInr,
+          'preferredLocation': lead.preferredLocation,
+          'inventoryType': lead.inventoryType,
+          'customStageDataJson': jsonEncode(lead.customFieldsData),
+        };
+
+        if (existing != null && existing.isSynced) {
+          await ApiClient.instance.patch('/api/v1/broker/leads/${lead.id}', data: body);
+          if (_leadsMap[lead.id] != null) {
+            _leadsMap[lead.id] = _leadsMap[lead.id]!.copyWith(isSynced: true);
+          }
+        } else {
+          final res = await ApiClient.instance.post('/api/v1/broker/leads', data: body);
+          if (res.data is Map && res.data['id'] != null) {
+            final serverId = res.data['id'].toString();
+            final latestLocal = _leadsMap[lead.id] ?? lead;
+            if (serverId != lead.id) {
+              _leadsMap.remove(lead.id);
+              _remapLogsLeadId(lead.id, serverId);
+            }
+            _leadsMap[serverId] = LeadEntity(
+              id: serverId,
+              name: latestLocal.name,
+              phoneNumber: latestLocal.phoneNumber,
+              currentStageId: latestLocal.currentStageId,
+              budgetInr: latestLocal.budgetInr,
+              preferredLocation: latestLocal.preferredLocation,
+              inventoryType: latestLocal.inventoryType,
+              customFieldsData: latestLocal.customFieldsData,
+              isSynced: true,
+              lastContactedAt: latestLocal.lastContactedAt,
+              createdAt: latestLocal.createdAt,
+              updatedAt: latestLocal.updatedAt,
+            );
+          }
+        }
+        await _saveToLocalStorage();
+        await _syncNativeCallerCache();
+        _notifyDataChanged();
+      } catch (e) {
+        debugPrint('Lead sync error (saved locally): $e');
+      }
+    }));
   }
 
   Future<void> deleteLead(String id) async {
@@ -367,6 +490,146 @@ class AppDatabase {
     return _logsList.where((log) => log.leadId == leadId).toList();
   }
 
+  DateTime? getNextFollowUpDate(LeadEntity lead) {
+    final raw = lead.customFieldsData['nextFollowUpDate']?.toString().trim() ?? '';
+    if (raw.isNotEmpty) {
+      final parsed = DateTime.tryParse(raw);
+      if (parsed != null) return DateTime(parsed.year, parsed.month, parsed.day);
+    }
+    for (final log in _logsList) {
+      if (log.leadId == lead.id && log.followUpDate != null) {
+        final d = log.followUpDate!;
+        return DateTime(d.year, d.month, d.day);
+      }
+    }
+    return null;
+  }
+
+  /// 0 = Overdue, 1 = Today, 2 = Upcoming, 3 = No follow-up
+  int getFollowUpPriority(DateTime? date) {
+    if (date == null) return 3;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final dayOnly = DateTime(date.year, date.month, date.day);
+    if (dayOnly.isBefore(today)) return 0;
+    if (dayOnly.isAtSameMomentAs(today)) return 1;
+    return 2;
+  }
+
+  List<LeadEntity> sortByFollowUpPriority(List<LeadEntity> input) {
+    final list = List<LeadEntity>.from(input);
+    list.sort((a, b) {
+      final da = getNextFollowUpDate(a);
+      final db = getNextFollowUpDate(b);
+      final pa = getFollowUpPriority(da);
+      final pb = getFollowUpPriority(db);
+      if (pa != pb) return pa.compareTo(pb);
+      if (da != null && db != null) {
+        final cmp = da.compareTo(db);
+        if (cmp != 0) return cmp;
+      }
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return list;
+  }
+
+  List<LeadEntity> sortLatestFollowUpsFirst(List<LeadEntity> input) {
+    final list = List<LeadEntity>.from(input);
+    list.sort((a, b) {
+      final byUpdated = b.updatedAt.compareTo(a.updatedAt);
+      if (byUpdated != 0) return byUpdated;
+      final da = getNextFollowUpDate(a);
+      final db = getNextFollowUpDate(b);
+      if (da != null && db != null) return db.compareTo(da);
+      return 0;
+    });
+    return list;
+  }
+
+  Future<void> _queuePhoneWork(String lockKey, Future<void> Function() task) {
+    final prev = lockKey.isNotEmpty ? _phoneLocks[lockKey] : null;
+    if (lockKey.isNotEmpty) _pendingSyncPhones.add(lockKey);
+    late final Future<void> run;
+    run = () async {
+      if (prev != null) {
+        try {
+          await prev;
+        } catch (_) {}
+      }
+      try {
+        await task();
+      } finally {
+        if (lockKey.isNotEmpty && identical(_phoneLocks[lockKey], run)) {
+          _phoneLocks.remove(lockKey);
+          _pendingSyncPhones.remove(lockKey);
+        }
+      }
+    }();
+    if (lockKey.isNotEmpty) {
+      _phoneLocks[lockKey] = run;
+    }
+    return run;
+  }
+
+  void _remapLogsLeadId(String oldId, String newId) {
+    for (int i = 0; i < _logsList.length; i++) {
+      if (_logsList[i].leadId == oldId) {
+        final l = _logsList[i];
+        _logsList[i] = InteractionLogEntity(
+          id: l.id,
+          leadId: newId,
+          phoneNumber: l.phoneNumber,
+          durationSeconds: l.durationSeconds,
+          hindiSummary: l.hindiSummary,
+          actionItem: l.actionItem,
+          followUpDate: l.followUpDate,
+          createdAt: l.createdAt,
+        );
+      }
+    }
+  }
+
+  Future<void> markLeadCallsSeen(String leadId) async {
+    final existing = _leadsMap[leadId];
+    if (existing == null) return;
+    final updatedCustom = Map<String, dynamic>.from(existing.customFieldsData);
+    final prevUnread = (updatedCustom['unreadCallCount'] as num?)?.toInt() ?? 0;
+    if (prevUnread == 0) return;
+
+    updatedCustom['unreadCallCount'] = 0;
+    final updatedLead = LeadEntity(
+      id: existing.id,
+      name: existing.name,
+      phoneNumber: existing.phoneNumber,
+      currentStageId: existing.currentStageId,
+      budgetInr: existing.budgetInr,
+      preferredLocation: existing.preferredLocation,
+      inventoryType: existing.inventoryType,
+      customFieldsData: updatedCustom,
+      isClient: existing.isClient,
+      isSynced: existing.isSynced,
+      lastContactedAt: existing.lastContactedAt,
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
+    );
+    _leadsMap[leadId] = updatedLead;
+    _notifyDataChanged();
+    await _saveToLocalStorage();
+
+    final lockKey = _tail10(existing.phoneNumber);
+    unawaited(_queuePhoneWork(lockKey, () async {
+      final current = getLeadByPhone(existing.phoneNumber) ?? updatedLead;
+      if (!current.isSynced || !AuthService.instance.isLoggedIn) return;
+      try {
+        await ApiClient.instance.patch('/api/v1/broker/leads/${current.id}', data: {
+          'customStageDataJson': jsonEncode(current.customFieldsData),
+        });
+      } catch (e) {
+        debugPrint('Failed to sync markLeadCallsSeen: $e');
+      }
+    }));
+  }
+
   Future<LeadEntity> saveInteractionAndLead({
     required String phoneNumber,
     required String name,
@@ -378,6 +641,7 @@ class AppDatabase {
     required String actionItem,
     DateTime? followUpDate,
     Map<String, dynamic> customFields = const {},
+    bool incrementCallCount = false,
   }) async {
     final now = DateTime.now();
     var existingLead = getLeadByPhone(phoneNumber);
@@ -395,79 +659,122 @@ class AppDatabase {
     }
 
     if (inventoryType.trim().isNotEmpty) {
-      await addPropertyType(inventoryType.trim());
+      final existingIdx = _propertyTypes.indexWhere((t) => t.toLowerCase() == inventoryType.trim().toLowerCase());
+      if (existingIdx < 0) {
+        _propertyTypes.add(inventoryType.trim());
+      }
     }
+
+    final existingRecPath = existingLead?.customFieldsData['lastRecordingPath']?.toString() ?? '';
+    final incomingRecPath = customFields['lastRecordingPath']?.toString() ?? '';
+    final resolvedRecPath = incomingRecPath.isNotEmpty ? incomingRecPath : existingRecPath;
+
+    final mergedCustom = <String, dynamic>{
+      ...(existingLead?.customFieldsData ?? {}),
+      ...customFields,
+      if (existingRemarks.isNotEmpty) 'remarksHistory': existingRemarks,
+      if (followUpDate != null) 'nextFollowUpDate': DateFormat('yyyy-MM-dd').format(followUpDate),
+      if (resolvedRecPath.isNotEmpty) 'lastRecordingPath': resolvedRecPath,
+    };
+
+    if (incrementCallCount) {
+      final prevUnread = (existingLead?.customFieldsData['unreadCallCount'] as num?)?.toInt() ?? 0;
+      final prevTotal = (existingLead?.customFieldsData['totalCallCount'] as num?)?.toInt() ?? 0;
+      mergedCustom['unreadCallCount'] = prevUnread + 1;
+      mergedCustom['totalCallCount'] = prevTotal + 1;
+    }
+
+    final resolvedName = (name.isNotEmpty && !name.startsWith('Caller ('))
+        ? name
+        : (existingLead != null && !existingLead.name.startsWith('Caller (')
+            ? existingLead.name
+            : (name.isNotEmpty ? name : 'Client ($phoneNumber)'));
 
     final updatedLead = LeadEntity(
       id: leadId,
-      name: name.isNotEmpty ? name : (existingLead?.name ?? 'Client ($phoneNumber)'),
-      phoneNumber: phoneNumber,
+      name: resolvedName,
+      phoneNumber: existingLead != null && existingLead.phoneNumber.trim().isNotEmpty
+          ? existingLead.phoneNumber
+          : phoneNumber,
       currentStageId: stageId,
       budgetInr: budgetInr > 0 ? budgetInr : (existingLead?.budgetInr ?? 0),
-      preferredLocation: location.isNotEmpty ? location : (existingLead?.preferredLocation ?? 'Not Specified'),
+      preferredLocation: (location.isNotEmpty && location != 'Not Specified')
+          ? location
+          : (existingLead?.preferredLocation ?? 'Not Specified'),
       inventoryType: inventoryType.isNotEmpty ? inventoryType : (existingLead?.inventoryType ?? '2BHK'),
-      customFieldsData: {
-        ...(existingLead?.customFieldsData ?? {}),
-        ...customFields,
-        if (existingRemarks.isNotEmpty) 'remarksHistory': existingRemarks,
-      },
+      customFieldsData: mergedCustom,
       isSynced: existingLead?.isSynced ?? false,
       lastContactedAt: now,
       createdAt: existingLead?.createdAt ?? now,
       updatedAt: now,
     );
 
+    // Instant local update so UI closes immediately without lag
     _leadsMap[leadId] = updatedLead;
-
     final log = InteractionLogEntity(
       id: const Uuid().v4(),
       leadId: leadId,
-      phoneNumber: phoneNumber,
+      phoneNumber: updatedLead.phoneNumber,
       durationSeconds: 60,
       hindiSummary: hindiSummary,
       actionItem: actionItem,
       followUpDate: followUpDate,
+      audioRecordingPath: resolvedRecPath.isNotEmpty ? resolvedRecPath : null,
       createdAt: now,
     );
     _logsList.insert(0, log);
-
-    await _saveToLocalStorage();
-    await _syncNativeCallerCache();
     _notifyDataChanged();
+    await _saveToLocalStorage();
 
-    if (AuthService.instance.isLoggedIn) {
+    // Background per-phone queued sync (prevents duplicates AND keeps UI snappy)
+    final lockKey = _tail10(phoneNumber);
+    unawaited(_queuePhoneWork(lockKey, () async {
+      await _syncNativeCallerCache();
+      if (!AuthService.instance.isLoggedIn) return;
       try {
-        String targetLeadId = leadId;
-        if (existingLead == null || !existingLead.isSynced) {
+        final current = getLeadByPhone(phoneNumber) ?? updatedLead;
+        String targetLeadId = current.id;
+        if (!current.isSynced) {
           final createRes = await ApiClient.instance.post('/api/v1/broker/leads', data: {
-            'clientName': updatedLead.name,
-            'clientPhone': updatedLead.phoneNumber,
-            'currentStageId': updatedLead.currentStageId,
-            'budgetInr': updatedLead.budgetInr,
-            'preferredLocation': updatedLead.preferredLocation,
-            'inventoryType': updatedLead.inventoryType,
-            'customStageDataJson': jsonEncode(updatedLead.customFieldsData),
+            'clientName': current.name,
+            'clientPhone': current.phoneNumber,
+            'currentStageId': current.currentStageId,
+            'budgetInr': current.budgetInr,
+            'preferredLocation': current.preferredLocation,
+            'inventoryType': current.inventoryType,
+            'customStageDataJson': jsonEncode(current.customFieldsData),
           });
           if (createRes.data is Map && createRes.data['id'] != null) {
             targetLeadId = createRes.data['id'].toString();
-            if (targetLeadId != leadId) {
-              _leadsMap.remove(leadId);
-              _leadsMap[targetLeadId] = LeadEntity(
-                id: targetLeadId,
-                name: updatedLead.name,
-                phoneNumber: updatedLead.phoneNumber,
-                currentStageId: updatedLead.currentStageId,
-                budgetInr: updatedLead.budgetInr,
-                preferredLocation: updatedLead.preferredLocation,
-                inventoryType: updatedLead.inventoryType,
-                customFieldsData: updatedLead.customFieldsData,
-                isSynced: true,
-                lastContactedAt: now,
-                createdAt: updatedLead.createdAt,
-                updatedAt: now,
-              );
+            final latestLocal = _leadsMap[current.id] ?? current;
+            if (targetLeadId != current.id) {
+              _leadsMap.remove(current.id);
+              _remapLogsLeadId(current.id, targetLeadId);
             }
+            _leadsMap[targetLeadId] = LeadEntity(
+              id: targetLeadId,
+              name: latestLocal.name,
+              phoneNumber: latestLocal.phoneNumber,
+              currentStageId: latestLocal.currentStageId,
+              budgetInr: latestLocal.budgetInr,
+              preferredLocation: latestLocal.preferredLocation,
+              inventoryType: latestLocal.inventoryType,
+              customFieldsData: latestLocal.customFieldsData,
+              isSynced: true,
+              lastContactedAt: latestLocal.lastContactedAt,
+              createdAt: latestLocal.createdAt,
+              updatedAt: latestLocal.updatedAt,
+            );
           }
+        } else {
+          await ApiClient.instance.patch('/api/v1/broker/leads/$targetLeadId', data: {
+            'clientPhone': current.phoneNumber,
+            'currentStageId': current.currentStageId,
+            'budgetInr': current.budgetInr,
+            'preferredLocation': current.preferredLocation,
+            'inventoryType': current.inventoryType,
+            'customStageDataJson': jsonEncode(current.customFieldsData),
+          });
         }
 
         await ApiClient.instance.post('/api/v1/broker/leads/$targetLeadId/interactions', data: {
@@ -484,7 +791,7 @@ class AppDatabase {
       } catch (e) {
         debugPrint('Interaction sync error (saved locally): $e');
       }
-    }
+    }));
 
     return updatedLead;
   }
@@ -525,6 +832,7 @@ class AppDatabase {
       inventoryType: existingLead?.inventoryType ?? '2BHK',
       hindiSummary: resolvedNote,
       actionItem: existingLead != null ? 'Follow up call' : 'Initial call logged',
+      incrementCallCount: true,
     );
   }
 
@@ -604,6 +912,10 @@ class AppDatabase {
       final resolvedAction = aiAction.isNotEmpty ? aiAction : 'Follow up';
 
       final aiFollowUp = DateTime.tryParse(ai['followUpDate']?.toString() ?? '');
+      final latestNow = getLeadByPhone(cleanPhone);
+      final latestLogs = latestNow != null ? getLogsForLead(latestNow.id) : <InteractionLogEntity>[];
+      final alreadyCountedThisCall =
+          latestLogs.isNotEmpty && DateTime.now().difference(latestLogs.first.createdAt).inSeconds < 90;
 
       return saveInteractionAndLead(
         phoneNumber: cleanPhone,
@@ -616,6 +928,7 @@ class AppDatabase {
         actionItem: resolvedAction,
         followUpDate: aiFollowUp,
         customFields: {'lastRecordingPath': recordingPath},
+        incrementCallCount: !alreadyCountedThisCall,
       );
     } catch (e) {
       debugPrint('Auto audio AI summarize failed: $e');

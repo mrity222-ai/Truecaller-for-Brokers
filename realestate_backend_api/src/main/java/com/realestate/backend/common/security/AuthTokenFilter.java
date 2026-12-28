@@ -63,7 +63,9 @@ public class AuthTokenFilter extends OncePerRequestFilter {
         return path.startsWith("/api/v1/admin")
                 || path.startsWith("/api/v1/broker")
                 || path.startsWith("/api/v1/sync")
-                || path.startsWith("/api/v1/profile");
+                || path.startsWith("/api/v1/profile")
+                || path.startsWith("/api/v1/analytics")
+                || path.equals("/api/v1/stories/generate");
     }
 
     private boolean isAdminOnlyMutationOrRoster(String path, String method) {

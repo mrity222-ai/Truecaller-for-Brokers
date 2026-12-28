@@ -37,8 +37,7 @@ public class BrokerUser {
     private boolean localOnlyMode = false; // When true, broker data is not shared to cloud
 
     @Column(nullable = false, length = 100)
-    @Builder.Default
-    private String pinOrPassword = "1234";
+    private String pinOrPassword;
 
     @Column(nullable = false)
     @Builder.Default

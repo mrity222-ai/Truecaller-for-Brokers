@@ -45,6 +45,7 @@ realestate_mobile_app/.flutter-plugins-dependencies
 **/android/build/
 *.keystore
 *.jks
+**/android/key.properties
 
 # Spring Boot Maven/Gradle specific
 realestate_backend_api/target/
@@ -57,6 +58,11 @@ realestate_backend_api/*.war
 realestate_web_react/node_modules/
 realestate_web_react/dist/
 
+# Environment secrets
+.env
+.env.*
+!.env.example
+
 # Documentation and Readme exclusions (Pure code repository)
 *.md
 *.doc
@@ -64,3 +70,4 @@ realestate_web_react/dist/
 *.pdf
 README*
 readme*
+!README.md

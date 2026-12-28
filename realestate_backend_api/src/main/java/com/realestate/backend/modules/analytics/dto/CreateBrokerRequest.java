@@ -16,8 +16,9 @@ public class CreateBrokerRequest {
 
     private String role = "BROKER";
 
+    @NotBlank(message = "PIN/Password is required")
     @Size(min = 4, max = 100, message = "PIN/Password must be at least 4 characters")
-    private String pinOrPassword = "1234";
+    private String pinOrPassword;
 
     private String companyId;
 }

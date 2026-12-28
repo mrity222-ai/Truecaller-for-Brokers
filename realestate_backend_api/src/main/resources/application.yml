@@ -22,12 +22,28 @@ spring:
       hibernate:
         format_sql: true
 
+  flyway:
+    enabled: false
+
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: ${SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE:25MB}
+      max-request-size: ${SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE:30MB}
+
   h2:
     console:
       enabled: true
       path: /h2-console
 
 app:
+  bootstrap:
+    company-name: ${APP_BOOTSTRAP_COMPANY_NAME:RealEstate Pro Agency}
+    admin-name: ${APP_BOOTSTRAP_ADMIN_NAME:System Admin}
+    admin-phone: ${APP_BOOTSTRAP_ADMIN_PHONE:}
+    admin-password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
+  uploads:
+    dir: ${APP_UPLOADS_DIR:./uploads}
   story:
     base-url: "https://prop.io/s/"
   sync:
@@ -40,3 +56,12 @@ app:
   ai:
     gemini-api-key: ${GEMINI_API_KEY:}
     gemini-model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

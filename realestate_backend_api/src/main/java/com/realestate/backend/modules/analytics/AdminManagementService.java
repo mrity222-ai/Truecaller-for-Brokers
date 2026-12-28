@@ -72,9 +72,10 @@ public class AdminManagementService {
                 .orElseThrow(() -> new NoSuchElementException("Company not found"));
 
         String normalizedRole = "ADMIN".equalsIgnoreCase(req.getRole()) ? "ADMIN" : "BROKER";
-        String rawPin = (req.getPinOrPassword() != null && !req.getPinOrPassword().isBlank())
-                ? req.getPinOrPassword().trim()
-                : "1234";
+        if (req.getPinOrPassword() == null || req.getPinOrPassword().isBlank()) {
+            throw new IllegalArgumentException("PIN/Password is required");
+        }
+        String rawPin = req.getPinOrPassword().trim();
 
         BrokerUser saved = brokerUserRepository.save(BrokerUser.builder()
                 .company(company)

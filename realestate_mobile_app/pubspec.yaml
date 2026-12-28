@@ -48,5 +48,3 @@ flutter:
 
   assets:
     - assets/ai_models/
-    - assets/icons/
-    - assets/images/

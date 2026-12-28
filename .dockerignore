@@ -1,0 +1,17 @@
+.git
+.env
+.env.*
+!.env.example
+data
+*.mv.db
+*.trace.db
+*.log
+*.md
+realestate_mobile_app
+realestate_web_react/node_modules
+realestate_web_react/dist
+realestate_backend_api/target
+realestate_backend_api/build
+temp_compile
+.vscode
+.idea

@@ -8,6 +8,7 @@ import 'core/services/settings_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/views/login_screen.dart';
 import 'features/call_manager/views/post_call_review_dialog.dart';
+import 'features/leads_crm/views/follow_up_slider_sheet.dart';
 import 'features/leads_crm/views/leads_pipeline_screen.dart';
 import 'features/inventory_master/views/inventory_list_screen.dart';
 import 'features/call_manager/views/call_overlay_screen.dart';
@@ -227,7 +228,6 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> with WidgetsB
         phoneNumber: phoneNumber.trim(),
         suggestedSummary: suggestedSummary,
         suggestedActionable: suggestedActionable,
-        onSaved: _triggerSync,
       );
     } finally {
       _isPostCallDialogOpen = false;
@@ -271,6 +271,74 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> with WidgetsB
           ),
         ),
         actions: [
+          ValueListenableBuilder<int>(
+            valueListenable: AppDatabase.instance.dataVersionNotifier,
+            builder: (context, _, __) {
+              final allLeads = AppDatabase.instance.getAllLeads();
+              final todayDueCount = allLeads.where((l) {
+                final p = AppDatabase.instance.getFollowUpPriority(
+                  AppDatabase.instance.getNextFollowUpDate(l),
+                );
+                return p == 0 || p == 1;
+              }).length;
+
+              return GestureDetector(
+                onTap: () => FollowUpSliderSheet.show(context),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surface,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: AppTheme.textPrimary.withValues(alpha: 0.08),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Icon(
+                          todayDueCount > 0
+                              ? Icons.notifications_active_rounded
+                              : Icons.notifications_none_rounded,
+                          size: 20,
+                          color: todayDueCount > 0 ? AppTheme.indigoBottom : AppTheme.textPrimary,
+                        ),
+                      ),
+                      if (todayDueCount > 0)
+                        Positioned(
+                          right: -3,
+                          top: -3,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                            decoration: BoxDecoration(
+                              color: AppTheme.dangerRed,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '$todayDueCount',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(width: 6),
           GestureDetector(
             onTap: _triggerSync,
             child: Container(

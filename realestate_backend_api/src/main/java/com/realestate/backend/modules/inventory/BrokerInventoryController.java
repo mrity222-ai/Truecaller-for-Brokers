@@ -2,6 +2,7 @@ package com.realestate.backend.modules.inventory;
 
 import com.realestate.backend.modules.analytics.AdminManagementService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -20,17 +21,23 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class BrokerInventoryController {
 
-    private static final Path UPLOAD_DIR = Paths.get("uploads", "properties");
+    @Value("${app.uploads.dir:/app/uploads}")
+    private String uploadsDir;
 
     private final InventoryRepository inventoryRepository;
     private final AdminManagementService adminManagementService;
+
+    private Path propertiesUploadDir() {
+        return Paths.get(uploadsDir, "properties").toAbsolutePath().normalize();
+    }
 
     @PostMapping("/upload-image")
     public ResponseEntity<Map<String, String>> uploadImage(@RequestParam("file") MultipartFile file) throws IOException {
         if (file.isEmpty()) {
             throw new IllegalArgumentException("Image file is empty");
         }
-        Files.createDirectories(UPLOAD_DIR);
+        Path uploadDir = propertiesUploadDir();
+        Files.createDirectories(uploadDir);
         String original = file.getOriginalFilename() != null ? file.getOriginalFilename() : "photo.jpg";
         String ext = ".jpg";
         int dotIdx = original.lastIndexOf('.');
@@ -38,7 +45,10 @@ public class BrokerInventoryController {
             ext = original.substring(dotIdx).replaceAll("[^a-zA-Z0-9.]", "");
         }
         String fileName = UUID.randomUUID() + ext;
-        Path target = UPLOAD_DIR.resolve(fileName).normalize();
+        Path target = uploadDir.resolve(fileName).normalize();
+        if (!target.startsWith(uploadDir)) {
+            throw new IllegalArgumentException("Invalid file name");
+        }
         Files.write(target, file.getBytes());
 
         return ResponseEntity.ok(Map.of(

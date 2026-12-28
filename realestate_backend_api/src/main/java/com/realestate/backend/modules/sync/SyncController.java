@@ -9,7 +9,6 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/sync")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 public class SyncController {
 
     private final DeltaSyncService syncService;
@@ -22,9 +21,11 @@ public class SyncController {
 
     @GetMapping("/pull")
     public ResponseEntity<SyncPullResponseDto> pullDelta(
-            @RequestParam UUID companyId,
+            @RequestAttribute("authCompanyId") String authCompanyId,
+            @RequestParam(required = false) UUID companyId,
             @RequestParam(required = false, defaultValue = "0") Long since) {
-        SyncPullResponseDto response = syncService.processPull(companyId, since);
+        UUID tokenCompanyId = UUID.fromString(authCompanyId.trim());
+        SyncPullResponseDto response = syncService.processPull(tokenCompanyId, since);
         return ResponseEntity.ok(response);
     }
 }

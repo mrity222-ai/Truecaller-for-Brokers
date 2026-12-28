@@ -1,5 +1,6 @@
 package com.realestate.backend.modules.inventory;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -13,16 +14,21 @@ import java.util.concurrent.TimeUnit;
 
 @RestController
 @RequestMapping("/api/v1/inventory/images")
-@CrossOrigin(origins = "*")
 public class PropertyMediaController {
 
-    private static final Path UPLOAD_DIR = Paths.get("uploads", "properties").toAbsolutePath().normalize();
+    @Value("${app.uploads.dir:/app/uploads}")
+    private String uploadsDir;
+
+    private Path propertiesUploadDir() {
+        return Paths.get(uploadsDir, "properties").toAbsolutePath().normalize();
+    }
 
     @GetMapping("/{fileName}")
     public ResponseEntity<byte[]> getPropertyImage(@PathVariable String fileName) throws IOException {
+        Path uploadDir = propertiesUploadDir();
         String safeName = Paths.get(fileName).getFileName().toString();
-        Path filePath = UPLOAD_DIR.resolve(safeName).normalize();
-        if (!filePath.startsWith(UPLOAD_DIR) || !Files.exists(filePath)) {
+        Path filePath = uploadDir.resolve(safeName).normalize();
+        if (!filePath.startsWith(uploadDir) || !Files.exists(filePath)) {
             return ResponseEntity.notFound().build();
         }
         String lower = safeName.toLowerCase();
