@@ -18,6 +18,7 @@ import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.realestate.crm.overlay.FloatingWindowService
 import io.flutter.embedding.android.FlutterActivity
@@ -64,12 +65,43 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                 }
+                "checkCutCallPermission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this, Manifest.permission.ANSWER_PHONE_CALLS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        result.success(granted)
+                    } else {
+                        result.success(false)
+                    }
+                }
+                "requestCutCallPermission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this, Manifest.permission.ANSWER_PHONE_CALLS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.ANSWER_PHONE_CALLS),
+                                2002
+                            )
+                        }
+                        result.success(granted)
+                    } else {
+                        result.success(false)
+                    }
+                }
                 "showFloatingOverlay" -> {
                     val clientName = call.argument<String>("clientName") ?: "Unknown Contact"
                     val clientStage = call.argument<String>("clientStage") ?: "New Lead"
                     val lastSummary = call.argument<String>("lastSummary") ?: "No past records found"
                     val icebreaker = call.argument<String>("icebreaker") ?: "Ask for current property requirement"
                     val phoneNumber = call.argument<String>("phoneNumber") ?: ""
+                    val quotation = call.argument<String>("quotation") ?: "Not quoted"
+                    val lastCallDate = call.argument<String>("lastCallDate") ?: "1st Call"
+                    val callCount = call.argument<String>("callCount") ?: "0"
+                    val category = call.argument<String>("category") ?: "client"
 
                     val serviceIntent = Intent(this, FloatingWindowService::class.java).apply {
                         action = FloatingWindowService.ACTION_SHOW
@@ -78,6 +110,10 @@ class MainActivity : FlutterActivity() {
                         putExtra(FloatingWindowService.EXTRA_LAST_SUMMARY, lastSummary)
                         putExtra(FloatingWindowService.EXTRA_ICEBREAKER, icebreaker)
                         putExtra(FloatingWindowService.EXTRA_PHONE_NUMBER, phoneNumber)
+                        putExtra(FloatingWindowService.EXTRA_QUOTATION, quotation)
+                        putExtra(FloatingWindowService.EXTRA_LAST_CALL_DATE, lastCallDate)
+                        putExtra(FloatingWindowService.EXTRA_CALL_COUNT, callCount)
+                        putExtra(FloatingWindowService.EXTRA_CATEGORY, category)
                     }
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -1,6 +1,9 @@
 package com.realestate.crm.telephony
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,7 +14,9 @@ import android.provider.CallLog
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.telephony.TelephonyManager
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.realestate.crm.MainActivity
 import com.realestate.crm.overlay.FloatingWindowService
 
 class CallStateReceiver : BroadcastReceiver() {
@@ -19,6 +24,7 @@ class CallStateReceiver : BroadcastReceiver() {
     companion object {
         private var lastState = TelephonyManager.CALL_STATE_IDLE
         private var savedNumber: String? = null
+        private var lastShownNumber: String? = null
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -38,22 +44,48 @@ class CallStateReceiver : BroadcastReceiver() {
     }
 
     private fun onCustomCallStateChanged(context: Context, state: Int, incomingNumber: String?) {
-        if (lastState == state) {
+        val cleanIncoming = incomingNumber?.trim().orEmpty()
+        val hasNewNumberForSameState =
+            (state == TelephonyManager.CALL_STATE_RINGING || state == TelephonyManager.CALL_STATE_OFFHOOK) &&
+            cleanIncoming.isNotEmpty() &&
+            cleanIncoming != lastShownNumber
+
+        if (lastState == state && !hasNewNumberForSameState) {
             return
         }
 
         when (state) {
             TelephonyManager.CALL_STATE_RINGING -> {
-                if (!incomingNumber.isNullOrBlank()) {
-                    savedNumber = incomingNumber
-                    persistAndBroadcastCallStart(context, incomingNumber)
+                if (cleanIncoming.isNotEmpty()) {
+                    savedNumber = cleanIncoming
+                    persistAndBroadcastCallStart(context, cleanIncoming)
                 }
-                showOverlayIfPermitted(context, savedNumber ?: "Unknown Caller")
+                var activeNumber = savedNumber?.takeIf { it.isNotBlank() }
+                if (activeNumber == null) {
+                    activeNumber = getLatestCallLogNumber(context)?.takeIf { it.isNotBlank() }
+                    if (activeNumber != null) {
+                        savedNumber = activeNumber
+                    }
+                }
+                val displayNumber = activeNumber ?: ""
+                lastShownNumber = displayNumber.takeIf { it.isNotBlank() }
+                showOverlayIfPermitted(context, displayNumber)
             }
             TelephonyManager.CALL_STATE_OFFHOOK -> {
-                if (!incomingNumber.isNullOrBlank()) {
-                    savedNumber = incomingNumber
-                    persistAndBroadcastCallStart(context, incomingNumber)
+                if (cleanIncoming.isNotEmpty()) {
+                    savedNumber = cleanIncoming
+                    persistAndBroadcastCallStart(context, cleanIncoming)
+                }
+                var activeNumber = savedNumber?.takeIf { it.isNotBlank() }
+                if (activeNumber == null) {
+                    activeNumber = getLatestCallLogNumber(context)?.takeIf { it.isNotBlank() }
+                    if (activeNumber != null) {
+                        savedNumber = activeNumber
+                    }
+                }
+                if (!activeNumber.isNullOrBlank() && activeNumber != lastShownNumber) {
+                    lastShownNumber = activeNumber
+                    showOverlayIfPermitted(context, activeNumber)
                 }
                 // Call answered or outgoing call started
                 val serviceIntent = Intent(context, FloatingWindowService::class.java).apply {
@@ -86,8 +118,10 @@ class CallStateReceiver : BroadcastReceiver() {
                         putExtra("recordingPath", "")
                     }
                     context.sendBroadcast(endedIntent)
+                    launchVerifyFormActivity(context, endedPhone)
                 }
                 savedNumber = null
+                lastShownNumber = null
             }
         }
         lastState = state
@@ -99,10 +133,19 @@ class CallStateReceiver : BroadcastReceiver() {
             return
         }
 
-        var clientName = lookupContactName(context, phoneNumber) ?: "New Caller ($phoneNumber)"
+        val contactName = if (phoneNumber.isNotBlank()) lookupContactName(context, phoneNumber) else null
+        var clientName = when {
+            !contactName.isNullOrBlank() -> contactName
+            phoneNumber.isNotBlank() -> "Caller ($phoneNumber)"
+            else -> "Incoming Call"
+        }
         var clientStage = "New Lead"
-        var lastSummary = "1st call - speak voice note after call to save lead."
+        var lastSummary = "1st call - verify details after call ends."
         var icebreaker = "Ask budget, preferred location, and unit type."
+        var quotation = "Not quoted"
+        var lastCallDate = "1st Call"
+        var callCount = "0"
+        var category = "client"
 
         try {
             val digits = phoneNumber.replace(Regex("[^0-9]"), "")
@@ -113,10 +156,17 @@ class CallStateReceiver : BroadcastReceiver() {
                 val root = org.json.JSONObject(raw)
                 val entry = root.optJSONObject(key)
                 if (entry != null) {
-                    clientName = entry.optString("name", clientName).ifBlank { clientName }
+                    val cachedName = entry.optString("name", "").trim()
+                    if (cachedName.isNotEmpty()) {
+                        clientName = cachedName
+                    }
                     clientStage = entry.optString("stage", clientStage).ifBlank { clientStage }
                     lastSummary = entry.optString("lastSummary", lastSummary).ifBlank { lastSummary }
                     icebreaker = entry.optString("icebreaker", icebreaker).ifBlank { icebreaker }
+                    quotation = entry.optString("quotation", quotation).ifBlank { quotation }
+                    lastCallDate = entry.optString("lastCallDate", lastCallDate).ifBlank { lastCallDate }
+                    callCount = entry.optString("totalCalls", callCount).ifBlank { callCount }
+                    category = entry.optString("category", category).ifBlank { category }
                 }
             }
         } catch (_: Exception) {
@@ -129,6 +179,10 @@ class CallStateReceiver : BroadcastReceiver() {
             putExtra(FloatingWindowService.EXTRA_CLIENT_STAGE, clientStage)
             putExtra(FloatingWindowService.EXTRA_LAST_SUMMARY, lastSummary)
             putExtra(FloatingWindowService.EXTRA_ICEBREAKER, icebreaker)
+            putExtra(FloatingWindowService.EXTRA_QUOTATION, quotation)
+            putExtra(FloatingWindowService.EXTRA_LAST_CALL_DATE, lastCallDate)
+            putExtra(FloatingWindowService.EXTRA_CALL_COUNT, callCount)
+            putExtra(FloatingWindowService.EXTRA_CATEGORY, category)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -153,6 +207,54 @@ class CallStateReceiver : BroadcastReceiver() {
             putExtra("contactName", contactName)
         }
         context.sendBroadcast(startedIntent)
+    }
+
+    private fun launchVerifyFormActivity(context: Context, phoneNumber: String) {
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("openVerifyFormPhone", phoneNumber)
+        }
+
+        // Best-effort high-priority notification fallback for lockscreen / restricted devices
+        try {
+            val channelId = "broker_crm_verify_call_channel"
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager != null) {
+                val channel = NotificationChannel(
+                    channelId,
+                    "Verify Call Details",
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+                manager.createNotificationChannel(channel)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                1002,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val displayName = lookupContactName(context, phoneNumber) ?: phoneNumber
+            val notification = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(android.R.drawable.ic_menu_call)
+                .setContentTitle("Call ended: $displayName")
+                .setContentText("Tap to verify AI remark, quotation & save lead")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+            manager?.notify(1002, notification)
+        } catch (_: Exception) {
+        }
+
+        // With SYSTEM_ALERT_WINDOW granted, Android allows bringing MainActivity forward on call end
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)) {
+            try {
+                context.startActivity(launchIntent)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun lookupContactName(context: Context, phoneNumber: String): String? {

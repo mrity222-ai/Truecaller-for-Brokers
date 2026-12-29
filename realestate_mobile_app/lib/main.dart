@@ -102,10 +102,10 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> with WidgetsB
     WidgetsBinding.instance.addObserver(this);
     CallOverlayBridge.ensureInitialized();
     _callStartedSub = CallOverlayBridge.onCallStartedStream.listen((payload) {
-      final phone = payload['phoneNumber'] ?? '';
+      // Do NOT auto-save before user verifies the call (could be a family/personal call).
       final name = payload['contactName'] ?? '';
-      if (phone.isNotEmpty) {
-        _autoSaveCall(phone, contactName: name);
+      if (name.isNotEmpty) {
+        _lastStartedContactName = name;
       }
     });
     _callEndedSub = CallOverlayBridge.onCallEndedStream.listen((payload) {
@@ -120,6 +120,8 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> with WidgetsB
     _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) => _triggerSync());
   }
 
+  String _lastStartedContactName = '';
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
@@ -129,11 +131,8 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> with WidgetsB
 
   Future<void> _checkPendingCalls() async {
     final started = await CallOverlayBridge.consumePendingStartedCall();
-    if (started != null && (started['phoneNumber'] ?? '').isNotEmpty) {
-      await _autoSaveCall(
-        started['phoneNumber']!,
-        contactName: started['contactName'],
-      );
+    if (started != null && (started['contactName'] ?? '').isNotEmpty) {
+      _lastStartedContactName = started['contactName']!;
     }
     final ended = await CallOverlayBridge.consumePendingEndedCall();
     if (ended != null && (ended['phoneNumber'] ?? '').isNotEmpty) {
@@ -144,30 +143,20 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> with WidgetsB
     }
   }
 
-  Future<void> _autoSaveCall(String phoneNumber, {String? contactName}) async {
+  Future<void> _handleCallEnded(String phoneNumber, {String recordingPath = ''}) async {
     final cleanPhone = phoneNumber.trim();
     if (cleanPhone.isEmpty) return;
-    final resolvedName = (contactName != null && contactName.trim().isNotEmpty)
-        ? contactName.trim()
-        : await CallOverlayBridge.lookupContactName(cleanPhone);
-    final saved = await AppDatabase.instance.autoSaveCallLead(
-      cleanPhone,
-      contactName: resolvedName,
-    );
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Lead auto-saved: ${saved.name} ($cleanPhone)'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
-    }
-  }
 
-  Future<void> _handleCallEnded(String phoneNumber, {String recordingPath = ''}) async {
+    // Resolve caller name from contact book (without saving to DB yet)
+    String resolvedName = _lastStartedContactName.trim();
+    _lastStartedContactName = '';
+    if (resolvedName.isEmpty) {
+      resolvedName = (await CallOverlayBridge.lookupContactName(cleanPhone))?.trim() ?? '';
+    }
+
+    // Wait briefly so the built-in dialer finishes flushing the .m4a file to disk
     String finalRecordingPath = recordingPath.trim();
     if (finalRecordingPath.isEmpty) {
-      // Wait briefly so the built-in dialer finishes flushing the .m4a file to disk
       await Future.delayed(const Duration(seconds: 2));
       final sinceMs = DateTime.now().subtract(const Duration(minutes: 15)).millisecondsSinceEpoch;
       var detected = await CallOverlayBridge.findLatestCallRecording(sinceEpochMs: sinceMs);
@@ -180,45 +169,46 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> with WidgetsB
       }
     }
 
-    String prefillSummary = '';
-    String prefillAction = '';
-
+    // Analyze recording in DRAFT mode only — NEVER auto-save before user verifies!
+    Map<String, dynamic>? draft;
     if (finalRecordingPath.isNotEmpty) {
-      final aiSaved = await AppDatabase.instance.processRecordedCallWithAi(
-        phoneNumber: phoneNumber,
+      draft = await AppDatabase.instance.analyzeRecordedCallDraft(
+        phoneNumber: cleanPhone,
         recordingPath: finalRecordingPath,
+        contactName: resolvedName,
       );
-      if (aiSaved != null) {
-        final logs = AppDatabase.instance.getLogsForLead(aiSaved.id);
-        if (logs.isNotEmpty) {
-          prefillSummary = logs.first.hindiSummary;
-          prefillAction = logs.first.actionItem;
-        }
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('AI remark saved from call recording for ${aiSaved.name}'),
-              duration: const Duration(seconds: 3),
-            ),
-          );
-        }
-      } else {
-        await _autoSaveCall(phoneNumber);
-      }
-    } else {
-      await _autoSaveCall(phoneNumber);
     }
+
+    final draftName = draft?['clientName']?.toString().trim() ?? '';
     await _openPostCallReview(
-      phoneNumber,
-      suggestedSummary: prefillSummary,
-      suggestedActionable: prefillAction,
+      cleanPhone,
+      initialName: draftName.isNotEmpty ? draftName : resolvedName,
+      suggestedSummary: draft?['smartRemark']?.toString() ?? '',
+      suggestedActionable: draft?['actionItem']?.toString() ?? '',
+      suggestedBudgetInr: (draft?['budgetInr'] as num?)?.toDouble() ?? 0,
+      suggestedUnitType: draft?['unitType']?.toString() ?? '',
+      suggestedLocation: draft?['preferredLocation']?.toString() ?? '',
+      suggestedStageId: draft?['stageId']?.toString() ?? '',
+      suggestedFollowUpDate: draft?['followUpDate'] as DateTime?,
+      suggestedRecordingPath: finalRecordingPath,
+      aiPrefilled: draft != null && draft['aiMode'] != 'disabled',
+      isFromCallEnd: true,
     );
   }
 
   Future<void> _openPostCallReview(
     String phoneNumber, {
+    String initialName = '',
     String suggestedSummary = '',
     String suggestedActionable = '',
+    double suggestedBudgetInr = 0,
+    String suggestedUnitType = '',
+    String suggestedLocation = '',
+    String suggestedStageId = '',
+    DateTime? suggestedFollowUpDate,
+    String suggestedRecordingPath = '',
+    bool aiPrefilled = false,
+    bool isFromCallEnd = false,
   }) async {
     if (!mounted || _isPostCallDialogOpen || phoneNumber.trim().isEmpty) return;
     _isPostCallDialogOpen = true;
@@ -226,8 +216,17 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> with WidgetsB
       await PostCallReviewDialog.show(
         context,
         phoneNumber: phoneNumber.trim(),
+        initialName: initialName,
         suggestedSummary: suggestedSummary,
         suggestedActionable: suggestedActionable,
+        suggestedBudgetInr: suggestedBudgetInr,
+        suggestedUnitType: suggestedUnitType,
+        suggestedLocation: suggestedLocation,
+        suggestedStageId: suggestedStageId,
+        suggestedFollowUpDate: suggestedFollowUpDate,
+        suggestedRecordingPath: suggestedRecordingPath,
+        aiPrefilled: aiPrefilled,
+        isFromCallEnd: isFromCallEnd,
       );
     } finally {
       _isPostCallDialogOpen = false;

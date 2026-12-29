@@ -37,6 +37,7 @@ class AppDatabase {
   final List<InventoryEntity> _inventoryList = [];
   final List<String> _propertyTypes = List<String>.from(defaultPropertyTypes);
   final Map<String, List<String>> _customLocalitiesByCompany = {};
+  final Map<String, String> _contactCategories = {};
   final Map<String, Future<void>> _phoneLocks = {};
   final Set<String> _pendingSyncPhones = {};
   final ValueNotifier<int> dataVersionNotifier = ValueNotifier<int>(0);
@@ -81,6 +82,7 @@ class AppDatabase {
         'inventories': _inventoryList.map((i) => i.toJson()).toList(),
         'propertyTypes': _propertyTypes,
         'customLocalitiesByCompany': _customLocalitiesByCompany,
+        'contactCategories': _contactCategories,
       };
       await file.writeAsString(jsonEncode(data));
     } catch (e) {
@@ -138,6 +140,18 @@ class AppDatabase {
                 .map((e) => e.toString().trim())
                 .where((s) => s.isNotEmpty)
                 .toList();
+          }
+        });
+      }
+
+      if (data.containsKey('contactCategories') && data['contactCategories'] is Map) {
+        _contactCategories.clear();
+        final map = data['contactCategories'] as Map;
+        map.forEach((phoneKey, rawCategory) {
+          final key = _tail10(phoneKey.toString());
+          final val = rawCategory.toString().trim().toLowerCase();
+          if (key.isNotEmpty && val.isNotEmpty) {
+            _contactCategories[key] = val;
           }
         });
       }
@@ -233,6 +247,36 @@ class AppDatabase {
     return null;
   }
 
+  String getContactCategory(String phoneNumber) {
+    final key = _tail10(phoneNumber);
+    if (key.isEmpty) return 'client';
+    return _contactCategories[key] ?? 'client';
+  }
+
+  Future<void> setContactCategory(String phoneNumber, String category) async {
+    final key = _tail10(phoneNumber);
+    if (key.isEmpty) return;
+    final clean = category.trim().toLowerCase();
+    if (clean.isEmpty || clean == 'client') {
+      _contactCategories.remove(key);
+    } else {
+      _contactCategories[key] = clean;
+    }
+    await _saveToLocalStorage();
+    await _syncNativeCallerCache();
+    _notifyDataChanged();
+  }
+
+  String _formatQuotation(double budgetInr) {
+    if (budgetInr <= 0) return 'Not quoted';
+    if (budgetInr >= 10000000) {
+      final cr = budgetInr / 10000000;
+      return '₹${cr.toStringAsFixed(cr == cr.roundToDouble() ? 0 : 2)} Cr';
+    }
+    final lakhs = budgetInr / 100000;
+    return '₹${lakhs.toStringAsFixed(lakhs == lakhs.roundToDouble() ? 0 : 1)} Lakh';
+  }
+
   Future<void> _syncNativeCallerCache() async {
     try {
       final Map<String, Map<String, String>> cache = {};
@@ -242,20 +286,51 @@ class AppDatabase {
         final stageName = _stagesMap[lead.currentStageId]?.stageName ?? lead.currentStageId;
         final logs = getLogsForLead(lead.id);
         final lastLog = logs.isNotEmpty ? logs.first : null;
-        final budgetLakhs = (lead.budgetInr / 100000).toStringAsFixed(0);
+        final quotation = _formatQuotation(lead.budgetInr);
+        final locPart = (lead.preferredLocation.trim().isNotEmpty && lead.preferredLocation != 'Not Specified')
+            ? ' in ${lead.preferredLocation.trim()}'
+            : '';
         final summary = (lastLog != null && lastLog.hindiSummary.trim().isNotEmpty)
             ? lastLog.hindiSummary.trim()
-            : 'Budget ${budgetLakhs}L • ${lead.inventoryType} in ${lead.preferredLocation}';
+            : '${lead.inventoryType}$locPart · $quotation';
         final icebreaker = (lastLog != null && lastLog.actionItem.trim().isNotEmpty)
             ? lastLog.actionItem.trim()
             : 'Follow up on ${lead.inventoryType} requirement';
+        final lastCallDt = lastLog?.createdAt ?? lead.lastContactedAt;
+        final lastCallDate = DateFormat('dd MMM yyyy, hh:mm a').format(lastCallDt);
+        final rawTotal = (lead.customFieldsData['totalCallCount'] as num?)?.toInt() ?? 0;
+        final totalCalls = rawTotal > logs.length ? rawTotal : logs.length;
+        final safeTotalCalls = totalCalls > 0 ? totalCalls : 1;
+
         cache[key] = {
           'name': lead.name,
           'stage': stageName,
           'lastSummary': summary,
           'icebreaker': icebreaker,
+          'quotation': quotation,
+          'lastCallDate': lastCallDate,
+          'totalCalls': safeTotalCalls.toString(),
+          'category': getContactCategory(lead.phoneNumber),
         };
       }
+
+      // Include family / not_interested numbers even if not saved as CRM leads
+      for (final entry in _contactCategories.entries) {
+        if (!cache.containsKey(entry.key)) {
+          final isFamily = entry.value == 'family';
+          cache[entry.key] = {
+            'name': '',
+            'stage': isFamily ? 'Family / Personal' : 'Not Interested',
+            'lastSummary': isFamily ? 'Marked as Family / Personal contact' : 'Marked as Not Interested',
+            'icebreaker': '',
+            'quotation': 'N/A',
+            'lastCallDate': '',
+            'totalCalls': '0',
+            'category': entry.value,
+          };
+        }
+      }
+
       await CallOverlayBridge.syncCallerCache(jsonEncode(cache));
     } catch (_) {
       // ignore cache sync errors in background
@@ -882,7 +957,8 @@ class AppDatabase {
     );
   }
 
-  Future<LeadEntity?> processRecordedCallWithAi({
+  /// Calls Gemini audio summarization in DRAFT mode (never writes to DB until user verifies & saves).
+  Future<Map<String, dynamic>?> analyzeRecordedCallDraft({
     required String phoneNumber,
     required String recordingPath,
     String? contactName,
@@ -933,18 +1009,20 @@ class AppDatabase {
           ? aiName
           : ((contactName != null && contactName.trim().isNotEmpty)
               ? contactName.trim()
-              : (existingLead?.name ?? 'Caller ($cleanPhone)'));
+              : (existingLead?.name ?? ''));
 
       final aiUnit = ai['unitType']?.toString().trim() ?? '';
       final resolvedUnit = aiUnit.isNotEmpty
-          ? await addPropertyType(aiUnit)
+          ? aiUnit
           : (existingLead?.inventoryType ?? '2BHK');
 
       final aiBudget = (ai['budgetInr'] as num?)?.toDouble() ?? 0;
       final resolvedBudget = aiBudget > 0 ? aiBudget : (existingLead?.budgetInr ?? 0);
 
       final aiLoc = ai['preferredLocation']?.toString().trim() ?? '';
-      final resolvedLoc = aiLoc.isNotEmpty ? aiLoc : (existingLead?.preferredLocation ?? 'Not Specified');
+      final resolvedLoc = aiLoc.isNotEmpty
+          ? aiLoc
+          : (existingLead?.preferredLocation == 'Not Specified' ? '' : (existingLead?.preferredLocation ?? ''));
 
       final aiStage = ai['stageId']?.toString().trim() ?? '';
       final stageIds = getAllStages().map((s) => s.id).toSet();
@@ -953,34 +1031,77 @@ class AppDatabase {
           : (existingLead?.currentStageId ?? 'new_lead');
 
       final aiRemark = ai['smartRemark']?.toString().trim() ?? '';
-      final resolvedRemark = aiRemark.isNotEmpty ? aiRemark : 'Call recorded & analyzed';
-
       final aiAction = ai['actionItem']?.toString().trim() ?? '';
-      final resolvedAction = aiAction.isNotEmpty ? aiAction : 'Follow up';
-
       final aiFollowUp = DateTime.tryParse(ai['followUpDate']?.toString() ?? '');
-      final latestNow = getLeadByPhone(cleanPhone);
-      final latestLogs = latestNow != null ? getLogsForLead(latestNow.id) : <InteractionLogEntity>[];
-      final alreadyCountedThisCall =
-          latestLogs.isNotEmpty && DateTime.now().difference(latestLogs.first.createdAt).inSeconds < 90;
+      final aiMode = ai['aiMode']?.toString().trim() ?? '';
 
-      return saveInteractionAndLead(
-        phoneNumber: cleanPhone,
-        name: resolvedName,
-        stageId: resolvedStage,
-        budgetInr: resolvedBudget,
-        location: resolvedLoc,
-        inventoryType: resolvedUnit,
-        hindiSummary: resolvedRemark,
-        actionItem: resolvedAction,
-        followUpDate: aiFollowUp,
-        customFields: {'lastRecordingPath': recordingPath},
-        incrementCallCount: !alreadyCountedThisCall,
-      );
+      return {
+        'clientName': resolvedName,
+        'unitType': resolvedUnit,
+        'budgetInr': resolvedBudget,
+        'preferredLocation': resolvedLoc,
+        'stageId': resolvedStage,
+        'smartRemark': aiRemark,
+        'actionItem': aiAction,
+        'followUpDate': aiFollowUp,
+        'recordingPath': recordingPath,
+        'aiMode': aiMode,
+      };
     } catch (e) {
-      debugPrint('Auto audio AI summarize failed: $e');
+      debugPrint('Draft audio AI summarize failed: $e');
       return null;
     }
+  }
+
+  Future<LeadEntity?> processRecordedCallWithAi({
+    required String phoneNumber,
+    required String recordingPath,
+    String? contactName,
+  }) async {
+    final cleanPhone = phoneNumber.trim();
+    final draft = await analyzeRecordedCallDraft(
+      phoneNumber: cleanPhone,
+      recordingPath: recordingPath,
+      contactName: contactName,
+    );
+    if (draft == null) return null;
+
+    final existingLead = getLeadByPhone(cleanPhone);
+    final rawUnit = draft['unitType']?.toString().trim() ?? '';
+    final resolvedUnit = rawUnit.isNotEmpty
+        ? await addPropertyType(rawUnit)
+        : (existingLead?.inventoryType ?? '2BHK');
+    final resolvedName = (draft['clientName']?.toString().trim().isNotEmpty == true)
+        ? draft['clientName'].toString().trim()
+        : (existingLead?.name ?? 'Caller ($cleanPhone)');
+    final resolvedLoc = (draft['preferredLocation']?.toString().trim().isNotEmpty == true)
+        ? draft['preferredLocation'].toString().trim()
+        : (existingLead?.preferredLocation ?? 'Not Specified');
+    final resolvedRemark = (draft['smartRemark']?.toString().trim().isNotEmpty == true)
+        ? draft['smartRemark'].toString().trim()
+        : 'Call recorded & analyzed';
+    final resolvedAction = (draft['actionItem']?.toString().trim().isNotEmpty == true)
+        ? draft['actionItem'].toString().trim()
+        : 'Follow up';
+
+    final latestNow = getLeadByPhone(cleanPhone);
+    final latestLogs = latestNow != null ? getLogsForLead(latestNow.id) : <InteractionLogEntity>[];
+    final alreadyCountedThisCall =
+        latestLogs.isNotEmpty && DateTime.now().difference(latestLogs.first.createdAt).inSeconds < 90;
+
+    return saveInteractionAndLead(
+      phoneNumber: cleanPhone,
+      name: resolvedName,
+      stageId: draft['stageId']?.toString() ?? 'new_lead',
+      budgetInr: (draft['budgetInr'] as num?)?.toDouble() ?? 0,
+      location: resolvedLoc,
+      inventoryType: resolvedUnit,
+      hindiSummary: resolvedRemark,
+      actionItem: resolvedAction,
+      followUpDate: draft['followUpDate'] as DateTime?,
+      customFields: {'lastRecordingPath': recordingPath},
+      incrementCallCount: !alreadyCountedThisCall,
+    );
   }
 
   // --- Inventory Master CRUD ---

@@ -18,6 +18,14 @@ class PostCallReviewDialog extends StatefulWidget {
   final String initialName;
   final String suggestedSummary;
   final String suggestedActionable;
+  final double suggestedBudgetInr;
+  final String suggestedUnitType;
+  final String suggestedLocation;
+  final String suggestedStageId;
+  final DateTime? suggestedFollowUpDate;
+  final String suggestedRecordingPath;
+  final bool aiPrefilled;
+  final bool isFromCallEnd;
   final VoidCallback? onSaved;
 
   const PostCallReviewDialog({
@@ -26,6 +34,14 @@ class PostCallReviewDialog extends StatefulWidget {
     this.initialName = '',
     this.suggestedSummary = '',
     this.suggestedActionable = '',
+    this.suggestedBudgetInr = 0,
+    this.suggestedUnitType = '',
+    this.suggestedLocation = '',
+    this.suggestedStageId = '',
+    this.suggestedFollowUpDate,
+    this.suggestedRecordingPath = '',
+    this.aiPrefilled = false,
+    this.isFromCallEnd = false,
     this.onSaved,
   });
 
@@ -35,6 +51,14 @@ class PostCallReviewDialog extends StatefulWidget {
     String initialName = '',
     String suggestedSummary = '',
     String suggestedActionable = '',
+    double suggestedBudgetInr = 0,
+    String suggestedUnitType = '',
+    String suggestedLocation = '',
+    String suggestedStageId = '',
+    DateTime? suggestedFollowUpDate,
+    String suggestedRecordingPath = '',
+    bool aiPrefilled = false,
+    bool isFromCallEnd = false,
     VoidCallback? onSaved,
   }) {
     return showModalBottomSheet(
@@ -46,6 +70,14 @@ class PostCallReviewDialog extends StatefulWidget {
         initialName: initialName,
         suggestedSummary: suggestedSummary,
         suggestedActionable: suggestedActionable,
+        suggestedBudgetInr: suggestedBudgetInr,
+        suggestedUnitType: suggestedUnitType,
+        suggestedLocation: suggestedLocation,
+        suggestedStageId: suggestedStageId,
+        suggestedFollowUpDate: suggestedFollowUpDate,
+        suggestedRecordingPath: suggestedRecordingPath,
+        aiPrefilled: aiPrefilled,
+        isFromCallEnd: isFromCallEnd,
         onSaved: onSaved,
       ),
     );
@@ -62,6 +94,7 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
   late TextEditingController _budgetController;
   late TextEditingController _locationController;
 
+  String _selectedCategory = 'client'; // 'client', 'family', 'not_interested'
   String _selectedStageId = 'site_visit_scheduled';
   String _selectedInventoryType = '3BHK';
   DateTime? _selectedFollowUpDate;
@@ -92,6 +125,7 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
     _budgetController = TextEditingController();
     _locationController = TextEditingController();
     _selectedFollowUpDate = DateTime.now().add(const Duration(days: 2));
+    _selectedCategory = AppDatabase.instance.getContactCategory(widget.phoneNumber);
 
     // Try finding existing client data
     final existing = AppDatabase.instance.getLeadByPhone(widget.phoneNumber);
@@ -117,6 +151,28 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
         if (latestAction.isNotEmpty) _actionController.text = latestAction;
       }
       final savedRecPath = existing.customFieldsData['lastRecordingPath']?.toString().trim() ?? '';
+      // Apply draft AI suggestions on top of existing data (user still verifies before saving!)
+      if (widget.initialName.trim().isNotEmpty && _nameController.text.trim().startsWith('Caller (')) {
+        _nameController.text = widget.initialName.trim();
+      }
+      if (widget.suggestedBudgetInr > 0) {
+        _budgetController.text = (widget.suggestedBudgetInr / 100000).toStringAsFixed(0);
+      }
+      if (widget.suggestedUnitType.trim().isNotEmpty) {
+        _selectedInventoryType = widget.suggestedUnitType.trim();
+      }
+      if (widget.suggestedLocation.trim().isNotEmpty) {
+        _locationController.text = widget.suggestedLocation.trim();
+      }
+      if (widget.suggestedStageId.trim().isNotEmpty) {
+        _selectedStageId = widget.suggestedStageId.trim();
+      }
+      if (widget.suggestedFollowUpDate != null) {
+        _selectedFollowUpDate = widget.suggestedFollowUpDate;
+      }
+      if (widget.aiPrefilled) {
+        _aiSummaryBadge = 'AI filled — please verify before saving';
+      }
       if (savedRecPath.isNotEmpty) {
         final recFile = File(savedRecPath);
         if (recFile.existsSync()) {
@@ -128,6 +184,38 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
             'isSaved': true,
           };
         }
+      }
+    } else {
+      if (widget.suggestedBudgetInr > 0) {
+        _budgetController.text = (widget.suggestedBudgetInr / 100000).toStringAsFixed(0);
+      }
+      if (widget.suggestedUnitType.trim().isNotEmpty) {
+        _selectedInventoryType = widget.suggestedUnitType.trim();
+      }
+      if (widget.suggestedLocation.trim().isNotEmpty) {
+        _locationController.text = widget.suggestedLocation.trim();
+      }
+      if (widget.suggestedStageId.trim().isNotEmpty) {
+        _selectedStageId = widget.suggestedStageId.trim();
+      }
+      if (widget.suggestedFollowUpDate != null) {
+        _selectedFollowUpDate = widget.suggestedFollowUpDate;
+      }
+      if (widget.aiPrefilled) {
+        _aiSummaryBadge = 'AI filled — please verify before saving';
+      }
+    }
+
+    if (widget.suggestedRecordingPath.trim().isNotEmpty) {
+      final recFile = File(widget.suggestedRecordingPath.trim());
+      if (recFile.existsSync()) {
+        _detectedRecording = {
+          'found': true,
+          'path': widget.suggestedRecordingPath.trim(),
+          'displayName': recFile.uri.pathSegments.last,
+          'durationMs': 0,
+          'isSaved': false,
+        };
       }
     }
 
@@ -201,25 +289,39 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
       _speechError = null;
     });
     try {
-      final saved = await AppDatabase.instance.processRecordedCallWithAi(
+      final draft = await AppDatabase.instance.analyzeRecordedCallDraft(
         phoneNumber: widget.phoneNumber,
         recordingPath: path,
         contactName: _nameController.text.trim(),
       );
       if (!mounted) return;
-      if (saved != null) {
-        final logs = AppDatabase.instance.getLogsForLead(saved.id);
+      if (draft != null) {
+        final aiUnit = draft['unitType']?.toString().trim() ?? '';
+        String resolvedUnit = _selectedInventoryType;
+        if (aiUnit.isNotEmpty) {
+          resolvedUnit = await AppDatabase.instance.addPropertyType(aiUnit);
+        }
+        if (!mounted) return;
         setState(() {
-          _nameController.text = saved.name;
-          _selectedStageId = saved.currentStageId;
-          _budgetController.text = saved.budgetInr > 0 ? (saved.budgetInr / 100000).toStringAsFixed(0) : '';
-          _selectedInventoryType = saved.inventoryType;
-          if (logs.isNotEmpty) {
-            if (logs.first.hindiSummary.isNotEmpty) _summaryController.text = logs.first.hindiSummary;
-            if (logs.first.actionItem.isNotEmpty) _actionController.text = logs.first.actionItem;
-            if (logs.first.followUpDate != null) _selectedFollowUpDate = logs.first.followUpDate;
+          final aiName = draft['clientName']?.toString().trim() ?? '';
+          if (aiName.isNotEmpty) _nameController.text = aiName;
+          final aiStage = draft['stageId']?.toString().trim() ?? '';
+          if (aiStage.isNotEmpty) _selectedStageId = aiStage;
+          final aiBudget = (draft['budgetInr'] as num?)?.toDouble() ?? 0;
+          if (aiBudget > 0) _budgetController.text = (aiBudget / 100000).toStringAsFixed(0);
+          final aiLoc = draft['preferredLocation']?.toString().trim() ?? '';
+          if (aiLoc.isNotEmpty) _locationController.text = aiLoc;
+          _selectedInventoryType = resolvedUnit;
+          final aiRemark = draft['smartRemark']?.toString().trim() ?? '';
+          if (aiRemark.isNotEmpty) _summaryController.text = aiRemark;
+          final aiAction = draft['actionItem']?.toString().trim() ?? '';
+          if (aiAction.isNotEmpty) _actionController.text = aiAction;
+          if (draft['followUpDate'] is DateTime) {
+            _selectedFollowUpDate = draft['followUpDate'] as DateTime;
           }
-          _aiSummaryBadge = 'AI Audio Summary Applied';
+          _aiSummaryBadge = draft['aiMode'] == 'disabled'
+              ? 'Cloud AI disabled by admin'
+              : 'AI filled — please verify before saving';
         });
       } else {
         setState(() => _speechError = 'Could not summarize recording. Check server connection.');
@@ -458,6 +560,32 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
 
   Future<void> _handleSave() async {
     setState(() => _isSaving = true);
+
+    if (_selectedCategory == 'family' || _selectedCategory == 'not_interested') {
+      if (widget.phoneNumber.trim().isNotEmpty) {
+        await AppDatabase.instance.setContactCategory(widget.phoneNumber, _selectedCategory);
+      }
+      if (mounted) {
+        setState(() => _isSaving = false);
+        Navigator.pop(context);
+        widget.onSaved?.call();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _selectedCategory == 'family'
+                  ? 'Marked as Family / Personal — not added to Leads.'
+                  : 'Marked as Not Interested.',
+            ),
+            backgroundColor: _selectedCategory == 'family' ? Colors.blue.shade800 : Colors.grey.shade800,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (widget.phoneNumber.trim().isNotEmpty) {
+      await AppDatabase.instance.setContactCategory(widget.phoneNumber, 'client');
+    }
     final budgetLakhs = double.tryParse(_budgetController.text.trim()) ?? 0.0;
     final budgetInr = budgetLakhs * 100000;
 
@@ -475,6 +603,7 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
         if (_detectedRecording?['path'] != null)
           'lastRecordingPath': _detectedRecording!['path'].toString(),
       },
+      incrementCallCount: widget.isFromCallEnd,
     );
 
     if (mounted) {
@@ -483,11 +612,48 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
       widget.onSaved?.call();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Client ${widget.phoneNumber} notes saved to local CRM!'),
+          content: Text('Verified & saved for ${widget.phoneNumber}!'),
           backgroundColor: Colors.green.shade800,
         ),
       );
     }
+  }
+
+  Widget _buildCategoryChip(String value, String label, IconData icon, Color activeColor) {
+    final isSelected = _selectedCategory == value;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _selectedCategory = value),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+          decoration: BoxDecoration(
+            color: isSelected ? activeColor : AppTheme.background,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isSelected ? activeColor : const Color(0xFFDDE0F0),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: isSelected ? Colors.white : AppTheme.textSecondary),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: isSelected ? Colors.white : AppTheme.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _fieldLabel(String label) {
@@ -533,9 +699,9 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Call update',
-                      style: TextStyle(
+                    Text(
+                      widget.isFromCallEnd ? 'Verify call details' : 'Call update',
+                      style: const TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w800,
                         color: AppTheme.textPrimary,
@@ -555,7 +721,85 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
                 ),
               ],
             ),
+            const SizedBox(height: 12),
+
+            if (widget.aiPrefilled || _aiSummaryBadge != null) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFC7D2FE)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.verified_user_outlined, size: 17, color: AppTheme.indigoBottom),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'AI filled details — Please verify Name & Quotation before saving.',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.indigoBottom),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
+            _fieldLabel('Call type'),
+            Row(
+              children: [
+                _buildCategoryChip('client', 'Qualified Client', Icons.business_center_outlined, AppTheme.indigoBottom),
+                const SizedBox(width: 8),
+                _buildCategoryChip('family', 'Family / Personal', Icons.family_restroom_rounded, const Color(0xFF1D4ED8)),
+                const SizedBox(width: 8),
+                _buildCategoryChip('not_interested', 'Not Interested', Icons.block_rounded, const Color(0xFF4B5563)),
+              ],
+            ),
             const SizedBox(height: 14),
+
+            if (_selectedCategory == 'family' || _selectedCategory == 'not_interested') ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: _selectedCategory == 'family' ? const Color(0xFFEFF6FF) : const Color(0xFFF3F4F6),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: _selectedCategory == 'family' ? const Color(0xFFBFDBFE) : const Color(0xFFD1D5DB),
+                  ),
+                ),
+                child: Text(
+                  _selectedCategory == 'family'
+                      ? 'This number will be saved as Family / Personal. It will NOT be added to Leads, and future calls will show their name with a Family badge.'
+                      : 'This number will be marked as Not Interested and will NOT create a new lead.',
+                  style: const TextStyle(fontSize: 12.5, color: AppTheme.textPrimary, height: 1.35),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: AppTheme.secondaryButton(
+                      label: "Skip / Don't Save",
+                      onPressed: _isSaving ? null : () => Navigator.pop(context),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppTheme.primaryButton(
+                      label: _isSaving
+                          ? 'Saving...'
+                          : (_selectedCategory == 'family' ? 'Mark as Family' : 'Save Status'),
+                      isLoading: _isSaving,
+                      onPressed: _isSaving ? null : _handleSave,
+                    ),
+                  ),
+                ],
+              ),
+            ] else ...[
 
             if (_pastLogs.isNotEmpty) ...[
               Container(
@@ -826,11 +1070,35 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
             ),
             const SizedBox(height: 12),
 
-            _fieldLabel('Budget (₹ lakh)'),
-            TextField(
-              controller: _budgetController,
-              keyboardType: TextInputType.number,
-              decoration: AppTheme.inputDecoration(),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _fieldLabel('Quotation / Budget (₹ lakh)'),
+                      TextField(
+                        controller: _budgetController,
+                        keyboardType: TextInputType.number,
+                        decoration: AppTheme.inputDecoration(),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _fieldLabel('Location'),
+                      TextField(
+                        controller: _locationController,
+                        decoration: AppTheme.inputDecoration(),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
 
@@ -875,11 +1143,25 @@ class _PostCallReviewDialogState extends State<PostCallReviewDialog> {
             ),
             const SizedBox(height: 18),
 
-            AppTheme.primaryButton(
-              label: _isSaving ? 'Saving...' : 'Save update',
-              isLoading: _isSaving,
-              onPressed: _isSaving ? null : _handleSave,
+            Row(
+              children: [
+                Expanded(
+                  child: AppTheme.secondaryButton(
+                    label: "Skip / Don't Save",
+                    onPressed: _isSaving ? null : () => Navigator.pop(context),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: AppTheme.primaryButton(
+                    label: _isSaving ? 'Saving...' : 'Verify & Save',
+                    isLoading: _isSaving,
+                    onPressed: _isSaving ? null : _handleSave,
+                  ),
+                ),
+              ],
             ),
+            ],
           ],
         ),
       ),

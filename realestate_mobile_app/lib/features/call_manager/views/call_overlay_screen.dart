@@ -12,6 +12,7 @@ class CallOverlayScreen extends StatefulWidget {
 
 class _CallOverlayScreenState extends State<CallOverlayScreen> {
   bool _hasOverlayPermission = false;
+  bool _hasCutCallPermission = false;
 
   @override
   void initState() {
@@ -21,9 +22,11 @@ class _CallOverlayScreenState extends State<CallOverlayScreen> {
 
   Future<void> _checkPermission() async {
     final hasPerm = await CallOverlayBridge.checkOverlayPermission();
+    final hasCutPerm = await CallOverlayBridge.checkCutCallPermission();
     if (mounted) {
       setState(() {
         _hasOverlayPermission = hasPerm;
+        _hasCutCallPermission = hasCutPerm;
       });
     }
   }
@@ -51,7 +54,7 @@ class _CallOverlayScreenState extends State<CallOverlayScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  "See a client's history and Hindi summary when they call.",
+                  "Shows caller name, quotation, last call date, and last summary in the center of the screen with a Cut Call button.",
                   style: TextStyle(
                     fontSize: 13.5,
                     color: AppTheme.textSecondary,
@@ -60,11 +63,20 @@ class _CallOverlayScreenState extends State<CallOverlayScreen> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  _hasOverlayPermission ? 'Permission granted' : 'Permission required',
+                  _hasOverlayPermission ? 'Overlay: Permission granted' : 'Overlay: Permission required',
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w700,
                     color: _hasOverlayPermission ? AppTheme.successGreen : Colors.orange.shade800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _hasCutCallPermission ? 'Cut call: Permission granted' : 'Cut call: Permission required',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: _hasCutCallPermission ? AppTheme.successGreen : Colors.orange.shade800,
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -72,11 +84,15 @@ class _CallOverlayScreenState extends State<CallOverlayScreen> {
                   label: 'Test card',
                   onPressed: () async {
                     await CallOverlayBridge.showFloatingOverlay(
-                      clientName: 'Incoming Client Call',
-                      clientStage: 'Active Inquiry',
-                      lastSummary: 'Overlay active — ready to display client deal context.',
-                      icebreaker: 'Confirm preferred site visit time.',
-                      phoneNumber: '',
+                      clientName: 'Sample Client',
+                      clientStage: 'Site Visit',
+                      lastSummary: 'Asked for 3BHK in Gomti Nagar. Discussed site visit.',
+                      icebreaker: 'Confirm preferred visit time.',
+                      phoneNumber: '+91 98765 43210',
+                      quotation: '₹85 Lakh',
+                      lastCallDate: '26 Dec 2026, 04:15 PM',
+                      callCount: '1',
+                      category: 'client',
                     );
                   },
                 ),
@@ -94,7 +110,7 @@ class _CallOverlayScreenState extends State<CallOverlayScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: AppTheme.secondaryButton(
-                        label: 'Permission',
+                        label: 'Overlay perm',
                         onPressed: () async {
                           await CallOverlayBridge.requestOverlayPermission();
                           await _checkPermission();
@@ -102,6 +118,15 @@ class _CallOverlayScreenState extends State<CallOverlayScreen> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 10),
+                AppTheme.secondaryButton(
+                  label: _hasCutCallPermission ? 'Cut call ready' : 'Allow cut call',
+                  onPressed: () async {
+                    await CallOverlayBridge.requestCutCallPermission();
+                    await Future.delayed(const Duration(milliseconds: 500));
+                    await _checkPermission();
+                  },
                 ),
                 const SizedBox(height: 10),
                 AppTheme.secondaryButton(

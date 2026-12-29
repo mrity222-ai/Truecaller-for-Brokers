@@ -1,19 +1,28 @@
 package com.realestate.crm.overlay
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
-import android.content.pm.ServiceInfo
-import android.view.*
-import android.widget.CheckBox
+import android.telecom.TelecomManager
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.realestate.crm.R
 
 class FloatingWindowService : Service() {
@@ -33,8 +42,11 @@ class FloatingWindowService : Service() {
         const val EXTRA_LAST_SUMMARY = "LAST_SUMMARY"
         const val EXTRA_ICEBREAKER = "ICEBREAKER"
         const val EXTRA_PHONE_NUMBER = "PHONE_NUMBER"
+        const val EXTRA_QUOTATION = "QUOTATION"
+        const val EXTRA_LAST_CALL_DATE = "LAST_CALL_DATE"
+        const val EXTRA_CALL_COUNT = "CALL_COUNT"
+        const val EXTRA_CATEGORY = "CATEGORY"
 
-        var isClientMarkedLive: Boolean = false
         var currentCallerNumber: String = ""
     }
 
@@ -48,8 +60,8 @@ class FloatingWindowService : Service() {
     }
 
     private fun startForegroundServiceNotification() {
-        val channelId = "realestate_call_overlay_channel"
-        val channelName = "RealEstate Call Intelligence"
+        val channelId = "broker_crm_call_overlay_channel"
+        val channelName = "Broker CRM Call Assistant"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -62,8 +74,8 @@ class FloatingWindowService : Service() {
         }
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("RealEstate Smart Call Assistant")
-            .setContentText("Active call assistant is ready")
+            .setContentTitle("Broker CRM Call Assistant")
+            .setContentText("Active call card is ready")
             .setSmallIcon(android.R.drawable.ic_menu_call)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
@@ -90,12 +102,12 @@ class FloatingWindowService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = 140
+            gravity = Gravity.CENTER
+            y = 0
         }
 
         setupDragHandling()
@@ -112,13 +124,43 @@ class FloatingWindowService : Service() {
         overlayView?.findViewById<TextView>(R.id.btnDismiss)?.setOnClickListener {
             stopSelf()
         }
+        overlayView?.findViewById<TextView>(R.id.btnHideCard)?.setOnClickListener {
+            stopSelf()
+        }
+        overlayView?.findViewById<TextView>(R.id.btnEndCall)?.setOnClickListener {
+            endActiveCall()
+        }
+    }
 
-        val cbClientCall = overlayView?.findViewById<CheckBox>(R.id.cbClientCall)
-        val tvRecording = overlayView?.findViewById<TextView>(R.id.tvRecordingIndicator)
-
-        cbClientCall?.setOnCheckedChangeListener { _, isChecked ->
-            isClientMarkedLive = isChecked
-            tvRecording?.visibility = if (isChecked) View.VISIBLE else View.GONE
+    private fun endActiveCall() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            Toast.makeText(this, "Cut Call requires Android 9 or newer", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val hasPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ANSWER_PHONE_CALLS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) {
+            Toast.makeText(
+                this,
+                "Allow 'Cut call' permission inside Broker CRM Calls tab",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        try {
+            val telecom = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            val ended = telecom?.endCall() ?: false
+            if (!ended) {
+                Toast.makeText(this, "Could not end call from overlay", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: SecurityException) {
+            Toast.makeText(this, "Cut Call permission denied", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not end call", Toast.LENGTH_SHORT).show()
+        } finally {
+            stopSelf()
         }
     }
 
@@ -135,9 +177,12 @@ class FloatingWindowService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val deltaY = (initialTouchY - event.rawY).toInt()
+                    val deltaY = (event.rawY - initialTouchY).toInt()
                     layoutParams?.y = initialY + deltaY
-                    windowManager?.updateViewLayout(overlayView, layoutParams)
+                    try {
+                        windowManager?.updateViewLayout(overlayView, layoutParams)
+                    } catch (_: Exception) {
+                    }
                     true
                 }
                 else -> false
@@ -145,31 +190,73 @@ class FloatingWindowService : Service() {
         }
     }
 
+    private fun formatCallCountBadge(rawCount: String?, category: String): String {
+        if (category == "family") return "Family"
+        if (category == "not_interested") return "General"
+        val n = rawCount?.toIntOrNull() ?: 0
+        return when {
+            n <= 0 -> "1st Call"
+            n == 1 -> "2nd Call"
+            n == 2 -> "3rd Call"
+            else -> "${n + 1}th Call"
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_DISMISS -> {
+            ACTION_DISMISS, ACTION_CALL_ENDED -> {
                 stopSelf()
             }
             ACTION_CALL_CONNECTED -> {
-                val cb = overlayView?.findViewById<CheckBox>(R.id.cbClientCall)
-                cb?.isEnabled = true
-            }
-            ACTION_CALL_ENDED -> {
-                // Trigger post-call logic to Flutter if client was marked
-                stopSelf()
+                // Keep card visible with refreshed details if already showing
             }
             else -> {
-                // Populate data from Intent
-                val name = intent?.getStringExtra(EXTRA_CLIENT_NAME) ?: "New Inquiry"
-                val stage = intent?.getStringExtra(EXTRA_CLIENT_STAGE) ?: "Prospect"
+                val name = intent?.getStringExtra(EXTRA_CLIENT_NAME) ?: "Incoming Call"
+                val stage = intent?.getStringExtra(EXTRA_CLIENT_STAGE) ?: "New Lead"
                 val summary = intent?.getStringExtra(EXTRA_LAST_SUMMARY) ?: "No previous conversation found"
-                val icebreaker = intent?.getStringExtra(EXTRA_ICEBREAKER) ?: "Ask about budget and property requirements"
-                currentCallerNumber = intent?.getStringExtra(EXTRA_PHONE_NUMBER) ?: ""
+                val icebreaker = intent?.getStringExtra(EXTRA_ICEBREAKER) ?: ""
+                val phone = intent?.getStringExtra(EXTRA_PHONE_NUMBER) ?: ""
+                val quotation = intent?.getStringExtra(EXTRA_QUOTATION) ?: "Not quoted"
+                val lastCallDate = intent?.getStringExtra(EXTRA_LAST_CALL_DATE) ?: "1st Call"
+                val rawCount = intent?.getStringExtra(EXTRA_CALL_COUNT)
+                val category = intent?.getStringExtra(EXTRA_CATEGORY) ?: "client"
+
+                currentCallerNumber = phone
 
                 overlayView?.findViewById<TextView>(R.id.tvCallerName)?.text = name
-                overlayView?.findViewById<TextView>(R.id.tvStageBadge)?.text = stage
+                val phoneTv = overlayView?.findViewById<TextView>(R.id.tvCallerPhone)
+                phoneTv?.text = phone
+                phoneTv?.visibility = if (phone.isNotBlank()) View.VISIBLE else View.GONE
+
+                val stageTv = overlayView?.findViewById<TextView>(R.id.tvStageBadge)
+                stageTv?.text = when (category) {
+                    "family" -> "Family / Personal"
+                    "not_interested" -> "Not Interested"
+                    else -> stage
+                }
+                stageTv?.setTextColor(
+                    when (category) {
+                        "family" -> Color.parseColor("#1D4ED8")
+                        "not_interested" -> Color.parseColor("#4B5563")
+                        else -> Color.parseColor("#E65100")
+                    }
+                )
+
+                overlayView?.findViewById<TextView>(R.id.tvCallCountBadge)?.text =
+                    formatCallCountBadge(rawCount, category)
+                overlayView?.findViewById<TextView>(R.id.tvQuotation)?.text =
+                    if (quotation.isBlank()) "Not quoted" else quotation
+                overlayView?.findViewById<TextView>(R.id.tvLastCallDate)?.text =
+                    if (lastCallDate.isBlank()) "1st Call" else lastCallDate
                 overlayView?.findViewById<TextView>(R.id.tvPastSummary)?.text = summary
-                overlayView?.findViewById<TextView>(R.id.tvIcebreaker)?.text = "💡 $icebreaker"
+
+                val tipContainer = overlayView?.findViewById<View>(R.id.llIcebreakerContainer)
+                if (icebreaker.isBlank()) {
+                    tipContainer?.visibility = View.GONE
+                } else {
+                    tipContainer?.visibility = View.VISIBLE
+                    overlayView?.findViewById<TextView>(R.id.tvIcebreaker)?.text = "Tip: $icebreaker"
+                }
             }
         }
         return START_NOT_STICKY

@@ -94,6 +94,24 @@ class CallOverlayBridge {
     }
   }
 
+  static Future<bool> checkCutCallPermission() async {
+    try {
+      final bool hasPermission = await _channel.invokeMethod('checkCutCallPermission');
+      return hasPermission;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> requestCutCallPermission() async {
+    try {
+      final bool result = await _channel.invokeMethod('requestCutCallPermission');
+      return result;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   /// Programmatically trigger the floating card (useful for testing or outgoing calls)
   static Future<void> showFloatingOverlay({
     required String clientName,
@@ -101,6 +119,10 @@ class CallOverlayBridge {
     required String lastSummary,
     required String icebreaker,
     String phoneNumber = '',
+    String quotation = 'Not quoted',
+    String lastCallDate = '1st Call',
+    String callCount = '0',
+    String category = 'client',
   }) async {
     try {
       await _channel.invokeMethod('showFloatingOverlay', {
@@ -109,6 +131,10 @@ class CallOverlayBridge {
         'lastSummary': lastSummary,
         'icebreaker': icebreaker,
         'phoneNumber': phoneNumber,
+        'quotation': quotation,
+        'lastCallDate': lastCallDate,
+        'callCount': callCount,
+        'category': category,
       });
     } on PlatformException catch (e) {
       print('Failed to launch floating overlay: ${e.message}');
